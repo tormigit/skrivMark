@@ -1,0 +1,8 @@
+/build*/
+/out/
+*.user
+*.obj
+*.pdb
+.vs/
+.vscode/
+.env

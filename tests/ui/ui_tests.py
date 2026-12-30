@@ -1,0 +1,124 @@
+"""UI tests. Needs Python with pillow and websockets, and a release build in build/.
+Usage: python tests/ui/ui_tests.py [editor|files|cli|preview ...]   (default: all, in parallel)
+Screenshots of the sample document: python tests/ui/ui_tests.py screenshots
+"""
+from driver import *
+import json, urllib.request, asyncio, traceback
+HERE=os.path.dirname(os.path.abspath(__file__)); S=tempfile.gettempdir(); D=tempfile.mkdtemp(prefix='sm filer æøå '); bad=0
+def ok(c,n):
+    global bad
+    if not c: bad+=1
+    print(('ok   ' if c else 'FAIL ')+n)
+def wr(n,b):
+    p=os.path.join(D,n); open(p,'wb').write(b); return p
+rd=lambda p:open(p,'rb').read()
+CT,SH=0x11,0x10
+def diff(a,b): return len(a)==len(b) and sum(x!=y for x,y in zip(a,b))
+def editor():
+    src='# Ærlig 🎉\r\n- [ ] én\n- [x] to\r\n> - [ ] sitat\r\n1. [X] tre\r\n\r\n| a | b |\r\n|---|---|\r\n| ø | [ ] |\r\n\r\n```\r\n- [ ] kode\r\n```\r\n- [x](https://example.com)\r\n'.encode()
+    p=wr('sjekk liste æøå.md',src); a=App(p); a.sync(.4)
+    for needle,cnt in (('[ ] én',1),('[x] to',1),('[ ] sitat',1),('[X] tre',1),('[ ] |',1),('[ ] kode',0),('[x](https',0)):
+        pos=src.index(needle.encode()); a.click(pos); a.cmd(102); n=diff(src,rd(p))
+        ok(n==cnt,f'click {needle}: {n} byte changed')
+        if cnt: a.sci(2176); a.cmd(102); ok(rd(p)==src,'  one undo restores the file')
+    ok('●' not in title(a.w),'title clean'); a.click(src.index('[ ] én'.encode())); ok('●' in title(a.w),'title shows unsaved'); a.sci(2176)
+    ok('●' not in title(a.w),'undo to save point is clean')
+    # ctrl+enter
+    a.sci(2160,src.index('[ ] én'.encode()),src.index(b'1. [X]')); a.key(0x0D,CT); a.cmd(102)
+    ok(b'- [x] \xc3\xa9n' in rd(p) and b'- [x] to' in rd(p) and b'> - [x] sitat' in rd(p),'Ctrl+Enter mixed ticks all'); a.key(0x0D,CT); a.cmd(102)
+    ok(b'- [ ] \xc3\xa9n' in rd(p) and b'- [ ] to' in rd(p) and b'1. [X]' in rd(p),'Ctrl+Enter again clears all')
+    a.sci(2176);a.sci(2176);a.cmd(102); ok(rd(p)==src,'two undo steps')
+    # enter
+    e=src.index('én'.encode())+3; a.sci(2025,e); a.key(0x0D); a.type('ny'); a.cmd(102); ok('- [ ] én\r\n- [ ] ny\n- [x] to'.encode() in rd(p),'Enter continues the list')
+    a.key(0x0D); a.key(0x0D); a.cmd(102); ok('- [ ] ny\r\n\n- [x] to'.encode() in rd(p),'Enter on empty item ends it')
+    b=rd(p); e=b.index(b'- [ ] kode')+10; a.sci(2025,e); a.key(0x0D); a.cmd(102); ok(b'- [ ] kode\r\n\r\n```' in rd(p),'plain Enter in code fence')
+    b=rd(p); e=b.index(b'- [x] to'); a.sci(2160,e,e+8); a.key(9); a.cmd(102); ok(b'\n  - [x] to' in rd(p),'Tab indents selection'); a.key(9,SH); a.cmd(102); ok(rd(p)==b,'Shift+Tab outdents')
+    a.type('q'); a.key(0x5A,CT)
+    before=rd(p); a.key(0x4C,CT); a.key(0x44,CT); a.key(0x54,CT); a.cmd(102); ok(rd(p)==before,'unlisted shortcuts do nothing')
+    ok(a.close()==0,'closes')
+def files():
+    orig=b'line one\r\nline two\nno newline at end  '
+    p=wr('mixed.md',orig); a=App(p); a.sync(.3); a.cmd(102); ok(rd(p)==orig,'open+save identical')
+    open(p,'wb').write(b'- [ ] changed outside'); a.sync(1); ok(a.text()=='- [ ] changed outside','auto reload')
+    r=subprocess.run([EXE,p],env=dict(os.environ,APPDATA=a.home),timeout=5); ok(r.returncode==0 and len([h for h in tops(None,'skrivMark.Window')if title(h).startswith('mixed.md')])==1,'second launch reuses window')
+    a.type('X'); open(p,'wb').write(b'other version'); a.sync(1); ok(a.text().startswith('X'),'unsaved text kept when disk changes')
+    a.cmd(102,False); a.answer(2); ok(rd(p)==b'other version','save asks first; cancel leaves disk')
+    a.cmd(102,False); a.answer(100); ok(rd(p).startswith(b'X'),'overwrite when chosen')
+    os.remove(p); a.sync(1); ok('●' in title(a.w),'deleted file counts as unsaved'); a.cmd(102); a.sync(.3); ok(os.path.exists(p),'save recreates it')
+    a.type('Z'); b=rd(p); u.PostMessageW(a.w,0x10,0,0); a.answer(2); ok(a.p.poll() is None,'close: cancel keeps window'); a.close(101); ok(rd(p)==b,"close: don't save")
+    q=wr('ansi.md',b'bl\xe5b\xe6r\r\n'); a=App(q); a.sync(.4); a.type('A'); a.cmd(102); ok(rd(q)==b'Abl\xe5b\xe6r\r\n','code page kept'); a.type('\u2713'); a.cmd(102,False); a.answer(2); ok(rd(q)==b'Abl\xe5b\xe6r\r\n','unsaveable character: nothing written'); a.cmd(102,False); a.answer(100); ok(rd(q)=='A✓blåbær\r\n'.encode(),'saved as UTF-8 when chosen'); a.close()
+    os.chmod(q,0o444); a=App(q); a.type('B'); a.cmd(102,False); time.sleep(.5); ok(a.dialog() is not None,'read-only file: error shown'); a.answer(1); ok(rd(q)=='A✓blåbær\r\n'.encode() and '●' in title(a.w),'  original intact, still unsaved'); os.chmod(q,0o666); a.close(100); ok(rd(q).startswith(b'BA'),'close: save')
+    n=os.path.join(D,'ny fil.md'); a=App(n); ok(not os.path.exists(n),'new name is not created on open'); a.type('hei'); a.cmd(102); ok(rd(n)==b'hei','created on save'); a.close()
+    h=tempfile.mkdtemp(); os.mkdir(h+'\\skrivMark'); open(h+'\\skrivMark\\settings.json','wb').write(b'{"theme": \xff\xfe broken'); a=App(home=h); ok(a.w is not None,'broken settings start with defaults'); a.close()
+    p=wr('find.md','Ålesund ålesund\nfoo ÅLESUND\n'.encode()); a=App(p); a.cmd(105); ed=[x for x in kids(a.w,'Edit')][0]
+    b=C.create_unicode_buffer('ålesund'); u.SendMessageW.argtypes=[W.HWND,W.UINT,C.c_size_t,C.c_void_p]; u.SendMessageW(ed,0xC,0,C.cast(b,C.c_void_p)); u.SendMessageW.argtypes=[W.HWND,W.UINT,C.c_size_t,C.c_ssize_t]; a.sync()
+    s=[a.sci(2143)]
+    for _ in range(3): a.cmd(116); s.append(a.sci(2143))
+    a.cmd(115); s.append(a.sci(2143)); ok(s==[0,9,22,0,22],f'find, next, wrap, previous {s}'); a.cmd(117); a.close()
+def cli():
+    run=lambda *x: subprocess.run([EXE,*x],capture_output=True,timeout=10)
+    r=run('--version'); ok(r.returncode==0 and r.stdout==b'skrivMark 0.1.0\n','--version '+repr(r.stdout))
+    ok(run('--nope').returncode==2 and run('--export-html','a').returncode==2 and run('a','b').returncode==2,'usage = 2')
+    ok(run('--export-html',D+'\\no.md',D+'\\o.html').returncode==3,'missing input = 3')
+    p=wr('inn fil æ.md',rd(HERE+'\\Garden plan.md')+b'\n![x](pic.png) ![y](https://example.com/y.png)\n<script>alert(1)</script>\n'); wr('pic.png',b'x')
+    o=D+'\\ut fil ø.html'; ok(run('--export-html',p,o).returncode==0,'export'); h=rd(o).decode()
+    ok('<script' not in h and 'data:image/png;base64' in h and 'src="https' not in h and '<button' not in h and 'aria-disabled' in h,'export content safe and static')
+    ok(run('--export-html',p,D+'\\nodir\\x.html').returncode==4 and run('--export-html',p,p).returncode==4,'cannot write = 4, never over the source')
+async def cdp(port,fn):
+    import websockets
+    t=[x for x in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json')) if x['type']=='page'][0]
+    async with websockets.connect(t['webSocketDebuggerUrl'],max_size=None) as ws:
+        n=0; ev=[]
+        async def call(m,**p):
+            nonlocal n; n+=1; me=n; await ws.send(json.dumps(dict(id=me,method=m,params=p)))
+            while True:
+                r=json.loads(await asyncio.wait_for(ws.recv(),10))
+                if r.get('id')==me: return r.get('result',r)
+                ev.append(r)
+        async def js(e): return (await call('Runtime.evaluate',expression=e,returnByValue=True))['result'].get('value')
+        async def click(x,y):
+            for t in ('mousePressed','mouseReleased'): await call('Input.dispatchMouseEvent',type=t,x=x,y=y,button='left',clickCount=1)
+            await asyncio.sleep(.5)
+        await fn(call,js,click,ev)
+def preview():
+    procs=lambda pid: subprocess.run(['powershell','-NoProfile','-c',f"@(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' AND ParentProcessId={pid}\").Count"],capture_output=True,text=True).stdout.strip()
+    src=('- [ ] én 🎉\n- [x] to\n\n| a |\n|---|\n| [ ] c |\n\n'+'Avsnitt med tekst.\n\n'*60+'- [ ] nederst\n\n![r](https://example.com/a.png) ![l](pic.png) ![up](../up.png)\n\n<script>document.title="HACKED"</script><img src=x onerror="document.title=1">\n\n[js](javascript:document.title=1) [forged](https://preview.invalid/toggle/0123456789abcdef0123456789abcdef/1/3) [file](file:///C:/Windows/win.ini)\n').encode()
+    from PIL import Image; Image.new('RGB',(40,20),'red').save(D+'\\pic.png')
+    p=wr('visning.md',src); a=App(p,env=dict(WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9334')); a.sync(.5)
+    ok(procs(a.p.pid)=='0','no WebView2 process before preview is opened'); a.cmd(106); time.sleep(3); ok(procs(a.p.pid)!='0','WebView2 process after')
+    async def go(call,js,click,ev):
+        await call('Network.enable'); await call('Page.enable')
+        box=lambda i: js(f"(()=>{{const b=document.querySelectorAll('button.cb')[{i}].getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]}})()")
+        ok(await js("document.querySelectorAll('button.cb').length")==4,'four checkboxes')
+        await click(*await box(0)); ok(a.text().startswith('- [x] én'),'click toggles editor text'); ok(await js("document.querySelectorAll('button.cb')[0].getAttribute('aria-checked')")=='true','preview updated')
+        await click(*await box(2)); ok('| [x] c |' in a.text(),'table checkbox toggles')
+        await js("document.querySelectorAll('button.cb')[3].scrollIntoView()"); y=await js('document.scrollingElement.scrollTop'); l=a.sci(2152)
+        await click(*await box(3)); ok('- [x] nederst' in a.text(),'click at the bottom'); y2=await js('document.scrollingElement.scrollTop'); ok(y>100 and y==y2 and l==a.sci(2152),f'scroll kept {y}->{y2}')
+        await call('Input.dispatchKeyEvent',type='keyDown',key=' ',code='Space',windowsVirtualKeyCode=32,text=' '); await call('Input.dispatchKeyEvent',type='keyUp',key=' ',code='Space',windowsVirtualKeyCode=32); await asyncio.sleep(.5)
+        ok('- [ ] nederst' in a.text(),'Space toggles the focused box'); ok(await js("document.activeElement.className")=='cb','focus stays on it')
+        a.cmd(102); ok(rd(p).count(b'[x]')==src.count(b'[x]')+2 and len(rd(p))==len(src),'saved: only the toggles differ')
+        t=a.text(); url=await js('location.href')
+        for i in range(await js("document.querySelectorAll('a').length")):
+            r=await js(f"(()=>{{const e=document.querySelectorAll('a')[{i}];e.scrollIntoView();const b=e.getBoundingClientRect();return [b.x+5,b.y+5,e.href]}})()"); print('     link',r[2]); await click(*r[:2])
+        ok(a.text()==t and await js('location.href')==url,'forged link toggles nothing, page stays'); ok(await js('document.title')=='' and await js("document.querySelectorAll('script,iframe').length")==0,'no script ran')
+        im=await js("[...document.images].map(i=>[i.src.replace(/image.*/,''),i.naturalWidth])"); ok(len(im)==1 and im[0][1]==40,f'only the local image is shown {im}')
+        f=await js("fetch('https://example.com').then(()=>'open').catch(()=>'blocked')"); r=await call('Runtime.evaluate',expression="fetch('https://example.com').then(()=>'open').catch(()=>'blocked')",awaitPromise=True,returnByValue=True); ok(r['result'].get('value')=='blocked','network blocked')
+        await js('document.scrollingElement.scrollTop=300'); a.type('Hei '); await asyncio.sleep(.8); ok((await js("document.body.innerText")).strip().startswith('Hei') and await js('document.scrollingElement.scrollTop')==300,'typing updates, scroll kept')
+        a.cmd(110); await asyncio.sleep(1); ok(await js("getComputedStyle(document.body).backgroundColor")=='rgb(244, 243, 238)','light theme')
+    asyncio.run(cdp(9334,go)); ok(a.close(101)==0,'closes with preview open'); time.sleep(1.5); ok(procs(a.p.pid)=='0','WebView2 ends with the app')
+def screenshots():
+    from PIL import Image
+    for name,theme in (('light',110),('dark',111)):
+        p=wr('Garden plan.md',rd(HERE+'\\Garden plan.md')); a=App(p); a.cmd(theme); a.cmd(106); time.sleep(3)
+        r,v=W.RECT(),W.RECT(); u.GetWindowRect(a.w,C.byref(r)); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(a.w),9,C.byref(v),16)
+        out=os.path.join(ROOT,'docs',name+'.png'); a.shot(out); im=Image.open(out); im.load()
+        im.crop((v.left-r.left+1,v.top-r.top+1,v.right-r.left-1,v.bottom-r.top-1)).save(out,optimize=True); a.close()
+if __name__=='__main__':
+    parts=sys.argv[1:] or ['editor','files','cli','preview']
+    if len(parts)>1:
+        runs=[subprocess.Popen([sys.executable,__file__,p],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONIOENCODING='utf-8')) for p in parts]
+        for r in runs: print(r.communicate()[0].decode())
+        sys.exit(any(r.returncode for r in runs))
+    try: globals()[parts[0]]()
+    except Exception: traceback.print_exc(); bad+=1
+    print(parts[0],'failures',bad); shutil.rmtree(D,ignore_errors=True); sys.exit(bad>0)

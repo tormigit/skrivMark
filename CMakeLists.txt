@@ -5,6 +5,11 @@ project(skrivMark VERSION 0.1.0 LANGUAGES C CXX RC)
 set(APP_NAME "skrivMark")
 string(TOLOWER "${APP_NAME}" APP_EXE)
 
+# Support links, shown in the menu and in About. An empty one is hidden.
+if(NOT DEFINED COFFEE_URL)
+  set(COFFEE_URL "https://buymeacoffee.com/seljesoft")
+endif()
+
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Build with MSVC for x64.")
 endif()

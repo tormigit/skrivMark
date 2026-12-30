@@ -46,10 +46,7 @@ void App::createEditor(HINSTANCE instance) {
     DragAcceptFiles(editor_, TRUE);
     sci(SCI_SETDRAGDROPENABLED, 0);
 
-    sci(SCI_SETCODEPAGE, SC_CP_UTF8);
     sci(SCI_SETTECHNOLOGY, SC_TECHNOLOGY_DIRECTWRITEDC);
-    sci(SCI_SETILEXER, 0, reinterpret_cast<sptr_t>(lmMarkdown.Create()));
-    sci(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("lexer.markdown.header.eolfill"), reinterpret_cast<sptr_t>("1"));
     sci(SCI_SETMODEVENTMASK, SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT);
     sci(SCI_SETIDLESTYLING, SC_IDLESTYLING_TOVISIBLE);
     sci(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);
@@ -57,9 +54,6 @@ void App::createEditor(HINSTANCE instance) {
     sci(SCI_SETSCROLLWIDTH, 1);
     sci(SCI_SETSCROLLWIDTHTRACKING, 1);
     sci(SCI_SETENDATLASTLINE, 1);
-    sci(SCI_SETTABWIDTH, 4);
-    sci(SCI_SETINDENT, 2);
-    sci(SCI_SETTABINDENTS, 1);
     sci(SCI_SETWRAPINDENTMODE, SC_WRAPINDENT_SAME);
     sci(SCI_SETMULTIPLESELECTION, 0);
     sci(SCI_SETMOUSESELECTIONRECTANGULARSWITCH, 0);
@@ -75,6 +69,41 @@ void App::createEditor(HINSTANCE instance) {
         for (int mod : {SCMOD_CTRL, SCMOD_CTRL | SCMOD_SHIFT}) sci(SCI_ASSIGNCMDKEY, uptr_t(key | mod << 16), SCI_NULL);
     sci(SCI_ASSIGNCMDKEY, uptr_t(SCK_RETURN | SCMOD_SHIFT << 16), SCI_NEWLINE);
     for (int indicator : {kIndicatorBox, kIndicatorDone}) sci(SCI_INDICSETSTYLE, uptr_t(indicator), INDIC_TEXTFORE);
+}
+
+// Creates an empty document and shows it.
+Document* App::addDocument() {
+    docs_.push_back(std::make_unique<Document>());
+    Document* doc = docs_.back().get();
+    doc->text = sci(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
+    doc->revision = ++lastRevision_;
+    if (doc_) saveView();
+    doc_ = doc;
+    loading_ = true;
+    sci(SCI_SETDOCPOINTER, 0, doc->text);
+    // These belong to the document, not to the window.
+    sci(SCI_SETCODEPAGE, SC_CP_UTF8);
+    sci(SCI_SETILEXER, 0, reinterpret_cast<sptr_t>(lmMarkdown.Create()));
+    sci(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("lexer.markdown.header.eolfill"), reinterpret_cast<sptr_t>("1"));
+    sci(SCI_SETTABWIDTH, 4);
+    sci(SCI_SETINDENT, 2);
+    sci(SCI_SETTABINDENTS, 1);
+    loading_ = false;
+    setText({});
+    return doc;
+}
+
+void App::saveView() {
+    doc_->anchor = sci(SCI_GETANCHOR);
+    doc_->caret = sci(SCI_GETCURRENTPOS);
+    doc_->topLine = sci(SCI_DOCLINEFROMVISIBLE, uptr_t(sci(SCI_GETFIRSTVISIBLELINE)));
+    doc_->xOffset = sci(SCI_GETXOFFSET);
+}
+
+void App::restoreView() {
+    sci(SCI_SETSELECTION, uptr_t(doc_->caret), doc_->anchor);
+    sci(SCI_SETFIRSTVISIBLELINE, uptr_t(sci(SCI_VISIBLEFROMDOCLINE, uptr_t(doc_->topLine))));
+    sci(SCI_SETXOFFSET, uptr_t(doc_->xOffset));
 }
 
 void App::themeEditor() {
@@ -129,17 +158,17 @@ std::string_view App::text() const {
 }
 
 const std::vector<md::Task>& App::tasks() {
-    if (tasksRevision_ != revision_) {
-        tasks_ = md::findTasks(text());
-        tasksRevision_ = revision_;
+    if (doc_->tasksRevision != doc_->revision) {
+        doc_->tasks = md::findTasks(text());
+        doc_->tasksRevision = doc_->revision;
     }
-    return tasks_;
+    return doc_->tasks;
 }
 
 void App::notified(const SCNotification& n) {
     switch (n.nmhdr.code) {
     case SCN_MODIFIED:
-        ++revision_;
+        doc_->revision = ++lastRevision_;
         if (loading_) break;
         // Large files wait longer, so that the work never falls between two key presses.
         SetTimer(window_, kTimerEdit, sci(SCI_GETLENGTH) > (1 << 20) ? 700 : 150, nullptr);
@@ -147,7 +176,7 @@ void App::notified(const SCNotification& n) {
         break;
     case SCN_SAVEPOINTREACHED:
     case SCN_SAVEPOINTLEFT:
-        modified_ = n.nmhdr.code == SCN_SAVEPOINTLEFT;
+        doc_->modified = n.nmhdr.code == SCN_SAVEPOINTLEFT;
         if (!loading_) updateTitle();
         break;
     case SCN_UPDATEUI:
@@ -166,12 +195,12 @@ void App::afterEdit() {
     tasks();
     markTasks();
     updateHeader();
-    if (preview_ && settings_.preview) preview_->show(text(), revision_, path_.empty() ? std::wstring() : folderOf(path_));
+    if (preview_ && settings_.preview) preview_->show(text(), doc_->revision, doc_->text, doc_->path.empty() ? std::wstring() : folderOf(doc_->path));
 }
 
 // Colours the boxes and dims finished items, only for the lines on screen.
 void App::markTasks() {
-    if (tasksRevision_ != revision_) return;  // positions are outdated; the edit timer will call again
+    if (doc_->tasksRevision != doc_->revision) return;  // positions are outdated; the edit timer will call again
     const sptr_t first = sci(SCI_DOCLINEFROMVISIBLE, uptr_t(sci(SCI_GETFIRSTVISIBLELINE)));
     const sptr_t last = sci(SCI_DOCLINEFROMVISIBLE, uptr_t(sci(SCI_GETFIRSTVISIBLELINE) + sci(SCI_LINESONSCREEN) + 1));
     const size_t from = size_t(sci(SCI_POSITIONFROMLINE, uptr_t(first))), to = size_t(sci(SCI_GETLINEENDPOSITION, uptr_t(last)));
@@ -179,10 +208,26 @@ void App::markTasks() {
         sci(SCI_SETINDICATORCURRENT, uptr_t(indicator));
         sci(SCI_INDICATORCLEARRANGE, from, sptr_t(to - from));
     }
+    // Quoted text is muted; links, code and boxes inside it keep their colours.
+    if (sci(SCI_GETENDSTYLED) < sptr_t(to)) sci(SCI_COLOURISE, uptr_t(sci(SCI_GETENDSTYLED)), sptr_t(to));
+    sci(SCI_SETINDICATORCURRENT, kIndicatorDone);
+    for (sptr_t line = first; line <= last; ++line) {
+        sptr_t p = sci(SCI_GETLINEINDENTPOSITION, uptr_t(line));
+        const sptr_t end = sci(SCI_GETLINEENDPOSITION, uptr_t(line));
+        if (p >= end || sci(SCI_GETSTYLEINDEXAT, uptr_t(p)) != SCE_MARKDOWN_BLOCKQUOTE) continue;
+        for (sptr_t start = p; p <= end; ++p) {
+            const sptr_t style = p < end ? sci(SCI_GETSTYLEINDEXAT, uptr_t(p)) : -1;
+            if (style == SCE_MARKDOWN_DEFAULT || style == SCE_MARKDOWN_LINE_BEGIN || style == SCE_MARKDOWN_BLOCKQUOTE) continue;
+            if (p > start) sci(SCI_INDICATORFILLRANGE, uptr_t(start), p - start);
+            start = p + 1;
+        }
+    }
     // An item can begin above the screen, so look at the ones just before it as well.
-    auto it = std::lower_bound(tasks_.begin(), tasks_.end(), from, [](const md::Task& t, size_t p) { return t.mark < p; });
-    for (int i = 0; i < 8 && it != tasks_.begin(); ++i) --it;
-    for (; it != tasks_.end() && it->mark <= to; ++it) {
+    auto it = std::lower_bound(doc_->tasks.begin(), doc_->tasks.end(), from, [](const md::Task& t, size_t p) { return t.mark < p; });
+    for (int i = 0; i < 8 && it != doc_->tasks.begin(); ++i) --it;
+    for (; it != doc_->tasks.end() && it->mark <= to; ++it) {
+        sci(SCI_SETINDICATORCURRENT, kIndicatorDone);
+        sci(SCI_INDICATORCLEARRANGE, it->mark - 1, 3);
         sci(SCI_SETINDICATORCURRENT, kIndicatorBox);
         sci(SCI_INDICATORFILLRANGE, it->mark - 1, 3);
         if (!it->done || it->textEnd <= it->mark + 2) continue;
@@ -208,7 +253,7 @@ const md::Task* App::taskAt(int x, int y) {
 
 // Replaces exactly one character per box, as one undo step.
 void App::toggle(const std::vector<size_t>& marks) {
-    if (marks.empty() || readOnly_) return;
+    if (marks.empty() || doc_->readOnly) return;
     const sptr_t anchor = sci(SCI_GETANCHOR), caret = sci(SCI_GETCURRENTPOS);
     const sptr_t line = sci(SCI_GETFIRSTVISIBLELINE), x = sci(SCI_GETXOFFSET);
     sci(SCI_BEGINUNDOACTION);
@@ -238,7 +283,7 @@ void App::toggleSelection() {
 }
 
 bool App::enterKey() {
-    if (!sci(SCI_GETSELECTIONEMPTY) || readOnly_) return false;
+    if (!sci(SCI_GETSELECTIONEMPTY) || doc_->readOnly) return false;
     const sptr_t caret = sci(SCI_GETCURRENTPOS), line = sci(SCI_LINEFROMPOSITION, uptr_t(caret));
     const sptr_t start = sci(SCI_POSITIONFROMLINE, uptr_t(line));
     if (caret != sci(SCI_GETLINEENDPOSITION, uptr_t(line)) || caret - start > 100000) return false;

@@ -35,7 +35,7 @@ std::wstring folderFor(const wchar_t* variable, const KNOWNFOLDERID& id) {
     return base.empty() ? base : base + L"\\" APP_NAME_W;
 }
 
-std::wstring dialog(HWND owner, bool save, const std::wstring& folder, const std::wstring& name, const wchar_t* extension, Filters filters) {
+std::vector<std::wstring> dialog(HWND owner, bool save, const std::wstring& folder, const std::wstring& name, const wchar_t* extension, Filters filters) {
     ComPtr<IFileDialog> d;
     if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return {};
     std::vector<COMDLG_FILTERSPEC> specs;
@@ -43,17 +43,29 @@ std::wstring dialog(HWND owner, bool save, const std::wstring& folder, const std
     d->SetFileTypes(UINT(specs.size()), specs.data());
     FILEOPENDIALOGOPTIONS options = 0;
     d->GetOptions(&options);
-    d->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    d->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (save ? 0u : DWORD(FOS_ALLOWMULTISELECT)));
     if (extension) d->SetDefaultExtension(extension);
     if (!name.empty()) d->SetFileName(name.c_str());
     ComPtr<IShellItem> start;
     if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&start)))) d->SetFolder(start.Get());
+    if (FAILED(d->Show(owner))) return {};
+    std::vector<std::wstring> out;
+    const auto add = [&](IShellItem* item) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) out.push_back(path);
+        CoTaskMemFree(path);
+    };
+    ComPtr<IFileOpenDialog> open;
+    ComPtr<IShellItemArray> items;
     ComPtr<IShellItem> item;
-    if (FAILED(d->Show(owner)) || FAILED(d->GetResult(&item))) return {};
-    PWSTR path = nullptr;
-    std::wstring out;
-    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) out = path;
-    CoTaskMemFree(path);
+    if (!save && SUCCEEDED(d.As(&open)) && SUCCEEDED(open->GetResults(&items))) {
+        DWORD count = 0;
+        items->GetCount(&count);
+        for (DWORD i = 0; i < count; ++i)
+            if (SUCCEEDED(items->GetItemAt(i, &item))) add(item.Get());
+    } else if (SUCCEEDED(d->GetResult(&item))) {
+        add(item.Get());
+    }
     return out;
 }
 
@@ -143,6 +155,34 @@ void tell(HWND owner, const std::wstring& title, const std::wstring& detail) {
     TaskDialogIndirect(&c, nullptr, nullptr, nullptr);
 }
 
+void tellWithLinks(HWND owner, const std::wstring& title, const wchar_t* detail, Links links) {
+    std::vector<TASKDIALOG_BUTTON> buttons;
+    std::vector<const wchar_t*> urls;
+    for (const auto& [text, url] : links) {
+        if (!*url) continue;
+        buttons.push_back({100 + int(urls.size()), text});
+        urls.push_back(url);
+    }
+    TASKDIALOGCONFIG c{sizeof c};
+    c.hwndParent = owner;
+    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT | TDF_ENABLE_HYPERLINKS;
+    c.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    c.pszWindowTitle = APP_NAME_W;
+    c.pszMainInstruction = title.c_str();
+    c.pszContent = detail;
+    c.cButtons = UINT(buttons.size());
+    c.pButtons = buttons.data();
+    c.nDefaultButton = IDCLOSE;
+    c.lpCallbackData = reinterpret_cast<LONG_PTR>(urls.data());
+    c.pfCallback = [](HWND, UINT message, WPARAM w, LPARAM l, LONG_PTR data) -> HRESULT {
+        if (message == TDN_HYPERLINK_CLICKED) openLink(reinterpret_cast<const wchar_t*>(l));
+        if (message != TDN_BUTTON_CLICKED || w < 100) return S_OK;
+        openLink(reinterpret_cast<const wchar_t* const*>(data)[w - 100]);
+        return S_FALSE;  // the box stays open
+    };
+    TaskDialogIndirect(&c, nullptr, nullptr, nullptr);
+}
+
 std::wstring errorText(DWORD error) {
     wchar_t buffer[512];
     DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0, buffer, 512, nullptr);
@@ -150,22 +190,11 @@ std::wstring errorText(DWORD error) {
     return std::wstring(buffer, n);
 }
 
-std::wstring openDialog(HWND owner, const std::wstring& folder, Filters filters) { return dialog(owner, false, folder, {}, nullptr, filters); }
+std::vector<std::wstring> openDialog(HWND owner, const std::wstring& folder, Filters filters) { return dialog(owner, false, folder, {}, nullptr, filters); }
 
 std::wstring saveDialog(HWND owner, const std::wstring& folder, const std::wstring& name, const wchar_t* extension, Filters filters) {
-    return dialog(owner, true, folder, name, extension, filters);
-}
-
-void startSelf(const std::wstring& file) {
-    const std::wstring exe = exePath();
-    std::wstring command = L"\"" + exe + L"\"";
-    if (!file.empty()) command += L" \"" + file + L"\"";
-    STARTUPINFOW si{sizeof si};
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return;
-    AllowSetForegroundWindow(pi.dwProcessId);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    const auto paths = dialog(owner, true, folder, name, extension, filters);
+    return paths.empty() ? std::wstring() : paths[0];
 }
 
 void openLink(const std::wstring& url) {

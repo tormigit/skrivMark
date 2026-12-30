@@ -12,6 +12,7 @@ inline constexpr const wchar_t* kOpen = L"&Open\u2026\tCtrl+O";
 inline constexpr const wchar_t* kSave = L"&Save\tCtrl+S";
 inline constexpr const wchar_t* kSaveAs = L"Save &as\u2026\tCtrl+Shift+S";
 inline constexpr const wchar_t* kExport = L"&Export to HTML\u2026";
+inline constexpr const wchar_t* kCloseTab = L"&Close tab\tCtrl+W";
 inline constexpr const wchar_t* kFind = L"&Find\tCtrl+F";
 inline constexpr const wchar_t* kPreview = L"&Preview\tCtrl+Shift+V";
 inline constexpr const wchar_t* kWrap = L"&Word wrap";
@@ -22,6 +23,10 @@ inline constexpr const wchar_t* kThemeLight = L"&Light";
 inline constexpr const wchar_t* kThemeDark = L"&Dark";
 inline constexpr const wchar_t* kRegister = L"&Register " APP_NAME_W;
 inline constexpr const wchar_t* kUnregister = L"&Unregister " APP_NAME_W;
+
+inline constexpr const wchar_t* kAbout = L"&About " APP_NAME_W;
+inline constexpr const wchar_t* kSupport = L"&Buy me a coffee";
+inline constexpr const wchar_t* kCoffeeUrl = COFFEE_URL_W;  // empty: not shown
 
 inline constexpr const wchar_t* kPreviewButton = L"Preview";
 inline constexpr const wchar_t* kMenuButton = L"Menu";
@@ -53,7 +58,7 @@ inline constexpr const wchar_t* kSaveFailed = L"Could not save \u201C%s\u201D. T
 inline constexpr const wchar_t* kExportFailed = L"Could not export to \u201C%s\u201D.";
 inline constexpr const wchar_t* kDamaged = L"\u201C%s\u201D contains damaged text and is opened read-only.";
 inline constexpr const wchar_t* kDamagedDetail = L"Saving it would change parts you did not edit. Use \u201CSave as\u201D to make a clean copy.";
-inline constexpr const wchar_t* kOpenElsewhere = L"\u201C%s\u201D is open in another window.";
+inline constexpr const wchar_t* kOpenElsewhere = L"\u201C%s\u201D is open in another tab.";
 
 inline constexpr const wchar_t* kFilterMarkdown = L"Markdown files";
 inline constexpr const wchar_t* kFilterText = L"Text files";
@@ -67,12 +72,22 @@ inline constexpr const wchar_t* kPreviewFailed = L"The preview could not start. 
 inline constexpr const wchar_t* kRegistered = L"Choose " APP_NAME_W L" next to .md in the Settings window that opens now.";
 inline constexpr const wchar_t* kRegisterFailed = L"Could not register " APP_NAME_W L".";
 inline constexpr const wchar_t* kUnregistered = APP_NAME_W L" is no longer registered.";
+inline constexpr const wchar_t* kAboutTitle = APP_NAME_W L" " APP_VERSION_W;
+inline constexpr const wchar_t* kAboutDetail =
+    L"A tiny, fast Markdown editor for Windows.\n\n"
+    L"Made by Tormod Seljenes in Bergen, Norway, under the name seljeSoft. Built with AI-assisted development (Claude Code).\n\n"
+    L"Email: <a href=\"mailto:seljesoft@seljenes.no\">seljesoft@seljenes.no</a>\n"
+    L"Website: <a href=\"https://seljenes.no\">seljenes.no</a>\n"
+    L"GitHub: <a href=\"https://github.com/tormigit\">github.com/tormigit</a>\n"
+    L"Discord: <a href=\"https://discord.gg/r7vZEFV9UF\">seljeSoft server</a>\n\n"
+    L"seljeSoft is a brand of Seljenes Konsult, org. no. 930 629 499.\n"
+    L"Free software under the MIT licence.";
 inline constexpr const wchar_t* kMovedQuestion = APP_NAME_W L" has moved. Update the registration to this location?";
 inline constexpr const wchar_t* kUpdateButton = L"&Update";
 
 inline constexpr const wchar_t* kUsage =
     L"Usage:\n"
-    L"  " APP_EXE_W L" [file.md]\n"
+    L"  " APP_EXE_W L" [file.md ...]\n"
     L"  " APP_EXE_W L" --export-html in.md out.html\n"
     L"  " APP_EXE_W L" --register | --unregister | --version\n";
 }  // namespace str

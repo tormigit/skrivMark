@@ -1,5 +1,5 @@
 """UI tests. Needs Python with pillow and websockets, and a release build in build/.
-Usage: python tests/ui/ui_tests.py [editor|files|cli|preview ...]   (default: all, in parallel)
+Usage: python tests/ui/ui_tests.py [editor|files|tabs|about|cli|preview ...]   (default: all, in parallel)
 Screenshots of the sample document: python tests/ui/ui_tests.py screenshots
 """
 from driver import *
@@ -41,7 +41,9 @@ def files():
     p=wr('mixed.md',orig); a=App(p); a.sync(.3); a.cmd(102); ok(rd(p)==orig,'open+save identical')
     open(p,'wb').write(b'- [ ] changed outside'); a.sync(1); ok(a.text()=='- [ ] changed outside','auto reload')
     r=subprocess.run([EXE,p],env=dict(os.environ,APPDATA=a.home),timeout=5); ok(r.returncode==0 and len([h for h in tops(None,'skrivMark.Window')if title(h).startswith('mixed.md')])==1,'second launch reuses window')
-    a.type('X'); open(p,'wb').write(b'other version'); a.sync(1); ok(a.text().startswith('X'),'unsaved text kept when disk changes')
+    a.type('X'); open(p,'wb').write(b'other version'); a.sync(1);
+    if a.dialog(): a.answer(2); a.sync(.6); ok(a.dialog() is None,'asked once when in front; cancel does not ask again')
+    ok(a.text().startswith('X'),'unsaved text kept when disk changes')
     a.cmd(102,False); a.answer(2); ok(rd(p)==b'other version','save asks first; cancel leaves disk')
     a.cmd(102,False); a.answer(100); ok(rd(p).startswith(b'X'),'overwrite when chosen')
     os.remove(p); a.sync(1); ok('●' in title(a.w),'deleted file counts as unsaved'); a.cmd(102); a.sync(.3); ok(os.path.exists(p),'save recreates it')
@@ -58,7 +60,7 @@ def files():
 def cli():
     run=lambda *x: subprocess.run([EXE,*x],capture_output=True,timeout=10)
     r=run('--version'); ok(r.returncode==0 and r.stdout==b'skrivMark 0.1.0\n','--version '+repr(r.stdout))
-    ok(run('--nope').returncode==2 and run('--export-html','a').returncode==2 and run('a','b').returncode==2,'usage = 2')
+    ok(run('--nope').returncode==2 and run('--export-html','a').returncode==2 and run('--version','b').returncode==2,'usage = 2')
     ok(run('--export-html',D+'\\no.md',D+'\\o.html').returncode==3,'missing input = 3')
     p=wr('inn fil æ.md',rd(HERE+'\\Garden plan.md')+b'\n![x](pic.png) ![y](https://example.com/y.png)\n<script>alert(1)</script>\n'); wr('pic.png',b'x')
     o=D+'\\ut fil ø.html'; ok(run('--export-html',p,o).returncode==0,'export'); h=rd(o).decode()
@@ -104,17 +106,62 @@ def preview():
         im=await js("[...document.images].map(i=>[i.src.replace(/image.*/,''),i.naturalWidth])"); ok(len(im)==1 and im[0][1]==40,f'only the local image is shown {im}')
         f=await js("fetch('https://example.com').then(()=>'open').catch(()=>'blocked')"); r=await call('Runtime.evaluate',expression="fetch('https://example.com').then(()=>'open').catch(()=>'blocked')",awaitPromise=True,returnByValue=True); ok(r['result'].get('value')=='blocked','network blocked')
         await js('document.scrollingElement.scrollTop=300'); a.type('Hei '); await asyncio.sleep(.8); ok((await js("document.body.innerText")).strip().startswith('Hei') and await js('document.scrollingElement.scrollTop')==300,'typing updates, scroll kept')
+        q=wr('annen.md',b'# Annen\n\n'+b'tekst\n\n'*200); subprocess.run([EXE,q],env=dict(os.environ,APPDATA=a.home,LOCALAPPDATA=a.home),timeout=8); await asyncio.sleep(1)
+        ok((await js("document.body.innerText")).strip().startswith('Annen') and await js('document.scrollingElement.scrollTop')==0,'preview follows the tab, from the top')
+        await js('document.scrollingElement.scrollTop=78'); a.cmd(121); await asyncio.sleep(.6); ok((await js("document.body.innerText")).strip().startswith('Hei') and await js('document.scrollingElement.scrollTop')==300,'scroll remembered per tab'); a.cmd(120); await asyncio.sleep(.6); ok(await js('document.scrollingElement.scrollTop')==78,'and for the other'); a.cmd(119); await asyncio.sleep(.5)
         a.cmd(110); await asyncio.sleep(1); ok(await js("getComputedStyle(document.body).backgroundColor")=='rgb(244, 243, 238)','light theme')
     asyncio.run(cdp(9334,go)); ok(a.close(101)==0,'closes with preview open'); time.sleep(1.5); ok(procs(a.p.pid)=='0','WebView2 ends with the app')
+def tabs():
+    COUNT=lambda a:len(tops(a.p.pid,'skrivMark.Window')); NEXT,PREV,CLOSE,NEW=120,121,119,100
+    f=[wr(n,('# '+n+'\n\n- [ ] punkt\n'+'tekst\n\n'*80).encode()) for n in ('en.md','to æ.md','tre.md')]
+    a=App(f[0],f[1]); a.sync(.4); ok(title(a.w).startswith('to æ.md'),'two files on the command line'); a.cmd(NEXT); ok(title(a.w).startswith('en.md'),'next tab wraps round')
+    e=dict(os.environ,APPDATA=a.home,LOCALAPPDATA=a.home); start=lambda *x:subprocess.run([EXE,*x],env=e,timeout=8).returncode
+    ok(start(f[2])==0,'second start hands over'); a.sync(.3); ok(title(a.w).startswith('tre.md') and a.text().startswith('# tre.md'),'opens as a tab in the same window')
+    ok(start(f[0])==0,'open file again'); a.sync(.3); ok(title(a.w).startswith('en.md'),'an open file is shown, not opened twice')
+    a.sci(2025,9); a.type('AB'); a.sci(2613,30); a.cmd(NEXT); ok(a.text().startswith('# to æ.md'),'other text'); a.type('Q'); a.sci(2176); ok(a.text().startswith('# to'),'undo belongs to the tab')
+    a.cmd(PREV); ok('AB' in a.text() and a.sci(2008)==11 and a.sci(2152)==30,f'text, caret and scroll kept {a.sci(2008)} {a.sci(2152)}'); a.sci(2176); ok('AB' not in a.text(),'undo history kept'); a.sci(2011); ok('AB' in a.text(),'redo too')
+    a.cmd(102); ok(b'AB' in rd(f[0]) and b'AB' not in rd(f[1])+rd(f[2]),'save writes only the current tab')
+    a.cmd(NEXT); open(f[0],'ab').write(b'utenfra\n'); a.sync(.4); ok('utenfra' not in a.text(),'change in a hidden tab'); a.cmd(PREV); a.sync(.5); ok('utenfra' in a.text(),'is loaded when the tab is shown')
+    a.cmd(NEW); ok(title(a.w).startswith('Untitled') and a.text()=='','new tab'); a.type('kladd'); u.PostMessageW(a.w,0x111,CLOSE,0); a.answer(2); ok(a.text()=='kladd','closing an unsaved tab asks; cancel keeps it')
+    a.cmd(PREV); a.type('X'); a.shot(os.path.join(S,'skrivmark-tabs.png')); b=[rd(x) for x in f]; u.PostMessageW(a.w,0x10,0,0); a.answer(101); a.answer(2); ok(a.p.poll() is None,'closing the window: cancel on the second file keeps everything'); ok([rd(x) for x in f]==b,'  nothing written')
+    a.cmd(CLOSE,False); a.answer(101); a.sync(.3); n=0
+    while a.p.poll() is None and n<5:
+        n+=1; a.cmd(CLOSE,False); time.sleep(.4)
+        if a.p.poll() is None and a.dialog(): a.answer(101)
+    ok(a.p.poll()==0 and n==3,f'closing the last tab closes the window ({n})')
+    t=time.time(); b=App(f[0],home=a.home); ok(b.ready<1.5,f'opens at once after closing {b.ready:.2f}'); b.close();
+    many=[wr(f'fil {i}.md',b'x') for i in range(12)]; ps=[subprocess.Popen([EXE,x],env=e) for x in many]; time.sleep(3)
+    alive=[p for p in ps if p.poll() is None]; ok(len(alive)==1,f'12 starts at once give one window ({len(alive)})')
+    w=tops(alive[0].pid,'skrivMark.Window')[0]; seen=set()
+    for _ in range(12): u.SendMessageW(w,0x111,NEXT,0); seen.add(title(w))
+    ok(len(seen)==12,f'with 12 tabs ({len(seen)})'); u.PostMessageW(w,0x10,0,0); alive[0].wait(5)
+    q=App(wr('q.md',b'x\n')); q.cmd(NEXT); ok(True,'next tab with one file does nothing'); q.close()
+def about():
+    a=App(wr('om.md',b'x\n')); a.cmd(122,False); time.sleep(.6); d=a.dialog(); ok(d is not None,'About opens')
+    a.shot(os.path.join(S,'skrivmark-about.png'),d); a.answer(8); ok(a.dialog() is None and a.text()=='x\n','About closes, text untouched'); a.close()
 def screenshots():
     from PIL import Image
+    def frame(h):   # the window without its invisible border
+        r,v=W.RECT(),W.RECT(); u.GetWindowRect(h,C.byref(r)); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(h),9,C.byref(v),16)
+        t=os.path.join(D,'shot.png'); a.shot(t,h); im=Image.open(t); im.load()
+        return im.crop((v.left-r.left+1,v.top-r.top+1,v.right-r.left-1,v.bottom-r.top-1)),v.left+1,v.top+1
+    def menus(): return [h for h in tops(a.p.pid,'#32768') if u.IsWindowVisible(h)]
+    files=[wr('Garden plan.md',rd(HERE+'\\Garden plan.md')),wr('Packing list.md','# Packing list\n\n- [x] Tent\n- [ ] Rain jacket\n'.encode()),wr('Reading notes.md',b'# Reading notes\n')]
     for name,theme in (('light',110),('dark',111)):
-        p=wr('Garden plan.md',rd(HERE+'\\Garden plan.md')); a=App(p); a.cmd(theme); a.cmd(106); time.sleep(3)
-        r,v=W.RECT(),W.RECT(); u.GetWindowRect(a.w,C.byref(r)); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(a.w),9,C.byref(v),16)
-        out=os.path.join(ROOT,'docs',name+'.png'); a.shot(out); im=Image.open(out); im.load()
-        im.crop((v.left-r.left+1,v.top-r.top+1,v.right-r.left-1,v.bottom-r.top-1)).save(out,optimize=True); a.close()
+        a=App(*files); a.cmd(theme); a.cmd(106); a.cmd(120); time.sleep(3)
+        im,x,y=frame(a.w); im.save(os.path.join(ROOT,'docs',name+'.png'),optimize=True)
+        if name=='dark':
+            a.cmd(106); a.cmd(114,False); time.sleep(.6); u.PostMessageW(a.w,0x100,ord('T'),1); time.sleep(.8)
+            im,x,y=frame(a.w); m=menus(); print('menus',len(m))
+            for _ in range(4): parts=[frame(h) for h in reversed(m)]; time.sleep(.2)   # the first pictures can be half drawn
+            right=max([im.width]+[px-x+i.width for i,px,_ in parts])
+            big=Image.new('RGBA',(right,820)); big.paste(im.crop((0,0,im.width,820)),(0,0))
+            for i,px,py in parts: big.paste(i,(px-x,py-y))
+            big.crop((im.width-620,0,right,820)).save(os.path.join(ROOT,'docs','theme.png'),optimize=True)
+            for _ in m: u.PostMessageW(a.w,0x100,0x1B,1); time.sleep(.2)
+        a.close()
 if __name__=='__main__':
-    parts=sys.argv[1:] or ['editor','files','cli','preview']
+    parts=sys.argv[1:] or ['editor','files','tabs','about','cli','preview']
     if len(parts)>1:
         runs=[subprocess.Popen([sys.executable,__file__,p],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONIOENCODING='utf-8')) for p in parts]
         for r in runs: print(r.communicate()[0].decode())

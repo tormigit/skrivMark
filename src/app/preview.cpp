@@ -65,11 +65,12 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
     std::string body;
     std::wstring folder;
     uint64_t revision = 0;
+    int64_t document = 0, pageDocument = 0;  // shown last, and when the page was loaded
     bool creating = false, loaded = false, visible = true, dark = false, closed = false;
     double zoom = 1;
 
     std::wstring pageUrl() const { return kHost + L"page/" + token; }
-    std::wstring imageUrl() const { return kHost + L"image/" + token + L"/"; }
+    std::wstring imageUrl() const { return kHost + L"image/" + token + L"/" + std::to_wstring(document) + L"/"; }
     std::wstring toggleUrl() const { return kHost + L"toggle/" + token + L"/"; }
 
     HRESULT fail(const wchar_t* message) {
@@ -227,6 +228,7 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
         if (!view) return;
         loaded = false;
         pending = false;
+        pageDocument = document;
         view->Navigate(pageUrl().c_str());
     }
 
@@ -238,8 +240,9 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
         }
         pending = false;
         const std::wstring script =
-            L"(()=>{const d=document,r=d.scrollingElement,y=r.scrollTop,q=()=>[...d.querySelectorAll('button.cb,a')],i=q().indexOf(d.activeElement);"
-            L"d.getElementById('doc').innerHTML=" + jsString(body) + L";r.scrollTop=y;if(i>=0)q()[i]?.focus({preventScroll:true})})()";
+            L"(()=>{const d=document,r=d.scrollingElement,y=r.scrollTop,q=()=>[...d.querySelectorAll('button.cb,a')],i=q().indexOf(d.activeElement),"
+            L"m=window.scrolls||={},k='" + std::to_wstring(document) + L"',o=window.shown||'" + std::to_wstring(pageDocument) + L"',same=o===k;m[o]=y;window.shown=k;"
+            L"d.getElementById('doc').innerHTML=" + jsString(body) + L";r.scrollTop=same?y:m[k]||0;if(same&&i>=0)q()[i]?.focus({preventScroll:true})})()";
         view->ExecuteScript(script.c_str(), nullptr);
     }
 
@@ -295,9 +298,10 @@ Preview::~Preview() {
     if (impl_->controller) impl_->controller->Close();
 }
 
-void Preview::show(std::string_view markdown, uint64_t revision, const std::wstring& folder) {
+void Preview::show(std::string_view markdown, uint64_t revision, int64_t document, const std::wstring& folder) {
     md::RenderOptions o;
     o.toggleUrl = toUtf8(impl_->toggleUrl()) + std::to_string(revision) + "/";
+    impl_->document = document;
     const std::string images = toUtf8(impl_->imageUrl());
     o.image = [&](const std::string& src) { return localImage(folder, src).empty() ? std::string() : images + md::percentEncode(src); };
     impl_->folder = folder;

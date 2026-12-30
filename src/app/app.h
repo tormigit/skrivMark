@@ -15,20 +15,36 @@
 #include "version.h"
 
 inline constexpr const wchar_t* kWindowClass = APP_NAME_W L".Window";
-inline constexpr const wchar_t* kFileProperty = APP_NAME_W L".File";
+inline constexpr const wchar_t* kInstanceProperty = APP_NAME_W L".Instance";
 
 // Exit codes are part of the documented command line.
 enum ExitCode { kOk = 0, kError = 1, kBadUsage = 2, kCannotRead = 3, kCannotWrite = 4 };
 
 int exportHtml(const std::wstring& in, const std::wstring& out);
 std::string exportPage(std::string_view markdown, const std::wstring& source);
-HWND findWindowFor(const std::wstring& path);  // a window that has this file open
-void focusWindow(HWND window);
+// All files open as tabs in one window. Later starts hand their files to it.
+uint64_t instanceKey();  // the same for all processes that share a settings file
+bool handToRunningWindow(const std::vector<std::wstring>& paths);
 
-// One window with one file.
+// One open file. Its text and undo history live in a Scintilla document.
+struct Document {
+    sptr_t text = 0;
+    std::wstring path;  // empty until saved
+    uint64_t key = 0;   // identifies the file on disk
+    Encoding encoding = Encoding::Utf8;
+    FileStamp stamp;
+    FileStamp asked;    // the version on disk the user was last asked about
+    uint64_t diskHash = 0;
+    bool modified = false, deleted = false, readOnly = false, warned = false;
+    uint64_t revision = 1, tasksRevision = 0;  // revisions are unique across documents
+    std::vector<md::Task> tasks;
+    sptr_t anchor = 0, caret = 0, topLine = 0, xOffset = 0;  // while another tab is shown
+    bool dirty() const { return modified || deleted; }
+};
+
 class App {
 public:
-    bool create(HINSTANCE instance, const std::wstring& path, int show);
+    bool create(HINSTANCE instance, const std::vector<std::wstring>& paths, int show);
     int run();
 
 private:
@@ -57,6 +73,9 @@ private:
     void rememberSize();
     void offerRegistrationUpdate();
     RECT dividerRect() const;
+    void drawTabs(HDC dc, RECT area);
+    int tabAt(POINT p, bool* onClose = nullptr) const;
+    void hoverTab(int tab);
 
     // editor.cpp
     static LRESULT CALLBACK editorProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
@@ -76,17 +95,30 @@ private:
     bool tabKey(bool back);
 
     // document.cpp
+    Document* addDocument();
+    void activate(Document* doc);
+    void stepTab(int step);
+    void newTab();
+    bool closeTab(Document* doc);  // false when the user cancelled
+    void removeDocument(Document* doc);
+    Document* documentFor(const std::wstring& path) const;
+    std::wstring tabName(const Document& doc) const;
+    bool blocked() const { return busy_ || !IsWindowEnabled(window_); }  // a dialog is open
+    void openPending();
+    void saveView();
+    void restoreView();
+    void warnIfDamaged();
     bool load(const std::wstring& path);
     void setText(const Decoded& decoded);
-    void adopt(const std::wstring& path);  // this window now holds this file
+    void adopt(const std::wstring& path);  // the current tab now holds this file
     void openFile(const std::wstring& path);
     bool save();
     bool saveAs();
     bool writeTo(const std::wstring& path);
     bool confirmClose();
+    bool confirmCloseAll();
     void checkDisk();
     void watch();
-    bool dirty() const { return modified_ || deleted_; }
     std::wstring displayName() const;
     std::wstring startFolder() const;
     void exportDialog();
@@ -98,7 +130,7 @@ private:
     SciFnDirect direct_ = nullptr;
     sptr_t directPointer_ = 0;
     UINT dpi_ = 96;
-    HFONT font_ = nullptr, boldFont_ = nullptr, iconFont_ = nullptr;
+    HFONT font_ = nullptr, boldFont_ = nullptr, iconFont_ = nullptr, smallIconFont_ = nullptr;
     HBRUSH background_ = nullptr, card_ = nullptr;
     const Theme* theme_ = &kLight;
     bool dark_ = false;
@@ -109,13 +141,17 @@ private:
     double split_ = 0.5;
     bool dragging_ = false, finding_ = false, noMatches_ = false;
 
-    std::wstring path_;
-    Encoding encoding_ = Encoding::Utf8;
-    FileStamp stamp_;
-    uint64_t diskHash_ = 0;
-    bool modified_ = false, deleted_ = false, readOnly_ = false, busy_ = false, loading_ = false;
+    std::vector<std::unique_ptr<Document>> docs_;
+    Document* doc_ = nullptr;  // the one shown
+    uint64_t lastRevision_ = 1;
+    std::vector<std::wstring> pending_;  // files to open when no dialog is in the way
+    struct Tab { RECT box, close; };
+    std::vector<Tab> tabs_;  // as last painted; empty boxes are out of view
+    size_t firstTab_ = 0;
+    int hoveredTab_ = -1, pressedClose_ = -1;
+    bool hoveredClose_ = false;
+
+    bool busy_ = false, loading_ = false;
     HANDLE change_ = INVALID_HANDLE_VALUE, changeWait_ = nullptr;
 
-    uint64_t revision_ = 1, tasksRevision_ = 0;
-    std::vector<md::Task> tasks_;
 };

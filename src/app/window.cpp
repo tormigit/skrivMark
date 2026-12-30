@@ -52,7 +52,7 @@ void roundBox(HDC dc, const RECT& r, int radius, int border, uint32_t around, ui
 
 }  // namespace
 
-bool App::create(HINSTANCE instance, const std::wstring& path, int show) {
+bool App::create(HINSTANCE instance, const std::vector<std::wstring>& paths, int show) {
     settings_ = savedSettings_ = platform::loadSettings();
     dark_ = settings_.theme == "dark" || (settings_.theme == "system" && platform::systemIsDark());
     theme_ = dark_ ? &kDark : &kLight;
@@ -82,6 +82,7 @@ bool App::create(HINSTANCE instance, const std::wstring& path, int show) {
                  std::max(monitor.rcWork.top, std::min(r.top, monitor.rcWork.bottom - h)), w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 
     createEditor(instance);
+    addDocument();
     pane_ = CreateWindowExW(0, kPaneClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, window_, nullptr, instance, nullptr);
     SetWindowSubclass(pane_, paneProc, 0, reinterpret_cast<DWORD_PTR>(this));
     findEdit_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, window_,
@@ -100,10 +101,9 @@ bool App::create(HINSTANCE instance, const std::wstring& path, int show) {
     applyTheme();
     DragAcceptFiles(window_, TRUE);
 
-    if (path.empty() || !load(path)) {
-        setText({});
-        updateTitle();
-    }
+    SetPropW(window_, kInstanceProperty, reinterpret_cast<HANDLE>(instanceKey()));
+    updateTitle();
+    for (const std::wstring& p : paths) openFile(p);
     layout();
     ShowWindow(window_, settings_.maximized && show == SW_SHOWNORMAL ? SW_SHOWMAXIMIZED : show);
     SetFocus(editor_);
@@ -123,13 +123,14 @@ int App::run() {
 }
 
 void App::makeFonts() {
-    for (HFONT f : {font_, boldFont_, iconFont_}) if (f) DeleteObject(f);
+    for (HFONT f : {font_, boldFont_, iconFont_, smallIconFont_}) if (f) DeleteObject(f);
     const auto make = [&](const wchar_t* face, int points10, int weight) {
         return CreateFontW(-MulDiv(points10, int(dpi_), 720), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
     };
     font_ = make(L"Segoe UI", 90, FW_NORMAL);
     boldFont_ = make(L"Segoe UI Semibold", 95, FW_NORMAL);
     iconFont_ = make(L"Segoe MDL2 Assets", 90, FW_NORMAL);
+    smallIconFont_ = make(L"Segoe MDL2 Assets", 65, FW_NORMAL);
     SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 }
 
@@ -193,28 +194,42 @@ void App::paint() {
     fill(dc, {0, bars - 1, c.right, bars}, t.line);
     SetBkMode(dc, TRANSPARENT);
 
-    // File name, then progress and notices in the muted colour.
+    HGDIOBJ oldFont = SelectObject(dc, font_);
+    const auto width = [&](const std::wstring& s) {
+        SIZE size;
+        GetTextExtentPoint32W(dc, s.c_str(), int(s.size()), &size);
+        return int(size.cx);
+    };
     RECT r{px(18), 0, c.right - px(140), px(kHeader)};
     const auto write = [&](HFONT font, uint32_t colour, const std::wstring& s) {
         if (r.left >= r.right || s.empty()) return;
         SelectObject(dc, font);
         SetTextColor(dc, platform::rgb(colour));
-        SIZE size;
-        GetTextExtentPoint32W(dc, s.c_str(), int(s.size()), &size);
         DrawTextW(dc, s.c_str(), int(s.size()), &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-        r.left += size.cx + px(14);
+        r.left += width(s) + px(14);
     };
-    HGDIOBJ oldFont = SelectObject(dc, font_);
-    write(boldFont_, t.text, displayName());
-    if (!tasks_.empty()) {
+    std::vector<std::pair<uint32_t, std::wstring>> notes;
+    if (!doc_->tasks.empty()) {
         wchar_t progress[64];
-        swprintf_s(progress, str::kProgress, int(std::count_if(tasks_.begin(), tasks_.end(), [](const md::Task& k) { return k.done; })), int(tasks_.size()));
-        write(font_, t.muted, progress);
+        swprintf_s(progress, str::kProgress, int(std::count_if(doc_->tasks.begin(), doc_->tasks.end(), [](const md::Task& k) { return k.done; })), int(doc_->tasks.size()));
+        notes.push_back({t.muted, progress});
     }
-    if (encoding_ != Encoding::Utf8) write(font_, t.muted, encodingName(encoding_));
-    if (readOnly_) write(font_, t.overdue, str::kReadOnly);
-    if (deleted_) write(font_, t.overdue, str::kDeleted);
-    else if (!path_.empty() && !stamp_.exists) write(font_, t.muted, str::kNewFile);
+    if (doc_->encoding != Encoding::Utf8) notes.push_back({t.muted, encodingName(doc_->encoding)});
+    if (doc_->readOnly) notes.push_back({t.overdue, str::kReadOnly});
+    if (doc_->deleted) notes.push_back({t.overdue, str::kDeleted});
+    else if (!doc_->path.empty() && !doc_->stamp.exists) notes.push_back({t.muted, str::kNewFile});
+    // One file: its name. More: tabs, with the notes on their right.
+    if (docs_.size() == 1) {
+        tabs_.clear();
+        write(boldFont_, t.text, displayName());
+    } else {
+        int total = 0;
+        for (const auto& note : notes) total += width(note.second) + px(14);
+        RECT area{px(8), 0, std::max(r.right - total, std::min<LONG>(r.right, px(160))), px(kHeader)};
+        drawTabs(dc, area);
+        r.left = area.right + px(14);
+    }
+    for (const auto& note : notes) write(font_, note.first, note.second);
 
     if (finding_) {
         const int fieldWidth = std::min(px(300), std::max(px(60), int(c.right) - px(150)));
@@ -239,6 +254,80 @@ void App::paint() {
         fill(target, {middle, d.top, middle + std::max(1, px(1)), d.bottom}, t.line);
     }
     EndPaint(window_, &ps);
+}
+
+void App::drawTabs(HDC dc, RECT area) {
+    const Theme& t = *theme_;
+    const int count = int(docs_.size()), gap = px(4), room = area.right - area.left;
+    std::vector<int> widths;
+    int total = 0;
+    SelectObject(dc, font_);
+    for (const auto& d : docs_) {
+        const std::wstring name = tabName(*d);
+        SIZE size;
+        GetTextExtentPoint32W(dc, name.c_str(), int(name.size()), &size);
+        widths.push_back(std::min(int(size.cx) + px(42), px(220)));
+        total += widths.back() + gap;
+    }
+    const size_t active = size_t(std::find_if(docs_.begin(), docs_.end(), [&](const auto& d) { return d.get() == doc_; }) - docs_.begin());
+    size_t shown = docs_.size();
+    if (total > room) {
+        // Make them equal, and when that is too narrow show only the ones around the active tab.
+        const int narrow = std::max(1, room / px(90));
+        shown = size_t(std::min(count, narrow));
+        std::fill(widths.begin(), widths.end(), std::min(room / int(shown), room) - gap);
+    }
+    firstTab_ = std::min(firstTab_, docs_.size() - shown);
+    if (active < firstTab_) firstTab_ = active;
+    if (active >= firstTab_ + shown) firstTab_ = active - shown + 1;
+    tabs_.assign(docs_.size(), {});
+    int x = area.left;
+    const int top = (area.bottom - px(28)) / 2;
+    for (size_t i = firstTab_; i < firstTab_ + shown; ++i) {
+        const Document& d = *docs_[i];
+        const bool on = i == active, hot = int(i) == hoveredTab_;
+        Tab& tab = tabs_[i];
+        tab.box = {x, top, x + widths[i], top + px(28)};
+        tab.close = {tab.box.right - px(26), top + px(4), tab.box.right - px(6), top + px(24)};
+        x = tab.box.right + gap;
+        const uint32_t inside = on ? t.bg : hot ? t.raised : t.card;
+        roundBox(dc, tab.box, px(kRadius), std::max(1, px(1)), t.card, inside, on ? t.line : inside);
+        RECT r{tab.box.left + px(12), tab.box.top, tab.close.left - px(2), tab.box.bottom};
+        SelectObject(dc, font_);
+        SetTextColor(dc, platform::rgb(on ? t.text : t.muted));
+        const std::wstring name = tabName(d);
+        DrawTextW(dc, name.c_str(), int(name.size()), &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        r = tab.close;
+        if (d.dirty() && !hot) {
+            const int dot = px(8), dx = (r.left + r.right - dot) / 2, dy = (r.top + r.bottom - dot) / 2;
+            roundBox(dc, {dx, dy, dx + dot, dy + dot}, dot / 2, 0, inside, t.accent, t.accent);
+        } else if (on || hot) {
+            if (hot && hoveredClose_) roundBox(dc, r, px(6), 0, inside, t.accentLine, t.accentLine);
+            SelectObject(dc, smallIconFont_);
+            SetTextColor(dc, platform::rgb(hot && hoveredClose_ ? t.text : t.muted));
+            DrawTextW(dc, L"\uE711", 1, &r, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        }
+    }
+}
+
+int App::tabAt(POINT p, bool* onClose) const {
+    for (size_t i = 0; i < tabs_.size(); ++i) {
+        if (!PtInRect(&tabs_[i].box, p)) continue;
+        if (onClose) *onClose = PtInRect(&tabs_[i].close, p);
+        return int(i);
+    }
+    return -1;
+}
+
+void App::hoverTab(int tab) {
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(window_, &p);
+    const bool close = tab >= 0 && size_t(tab) < tabs_.size() && PtInRect(&tabs_[size_t(tab)].close, p);
+    if (tab == hoveredTab_ && close == hoveredClose_) return;
+    hoveredTab_ = tab;
+    hoveredClose_ = close;
+    updateHeader();
 }
 
 void App::drawButton(const DRAWITEMSTRUCT& d) {
@@ -277,7 +366,7 @@ void App::applyTheme() {
 }
 
 void App::updateTitle() {
-    const std::wstring title = (dirty() ? L"\u25CF " : L"") + displayName() + L" \u2013 " APP_NAME_W;
+    const std::wstring title = (doc_->dirty() ? L"\u25CF " : L"") + displayName() + L" \u2013 " APP_NAME_W;
     SetWindowTextW(window_, title.c_str());
     updateHeader();
 }
@@ -295,7 +384,7 @@ void App::ensurePreview() {
         Preview::Host host;
         host.toggle = [this](size_t mark, uint64_t revision) {
             // Positions belong to the text the page was made from.
-            if (revision != revision_) return;
+            if (revision != doc_->revision) return;
             for (const md::Task& t : tasks())
                 if (t.mark == mark) return toggle({mark});
         };
@@ -309,7 +398,7 @@ void App::ensurePreview() {
         preview_->setTheme(dark_);
         preview_->setZoom(std::max(0.4, 1.0 + settings_.zoom / 11.0));
     }
-    preview_->show(text(), revision_, path_.empty() ? std::wstring() : folderOf(path_));
+    preview_->show(text(), doc_->revision, doc_->text, doc_->path.empty() ? std::wstring() : folderOf(doc_->path));
     preview_->create();
     preview_->setVisible(true);
 }
@@ -397,6 +486,11 @@ bool App::handleKey(UINT key) {
         case 'N': return !shift && post(kCmdNew);
         case 'O': return !shift && post(kCmdOpen);
         case 'S': return post(shift ? kCmdSaveAs : kCmdSave);
+        case 'W': return !shift && post(kCmdCloseTab);
+        case VK_F4: return post(kCmdCloseTab);
+        case VK_TAB: return post(shift ? kCmdPreviousTab : kCmdNextTab);
+        case VK_PRIOR: return !shift && post(kCmdPreviousTab);
+        case VK_NEXT: return !shift && post(kCmdNextTab);
         case 'F': return !shift && post(kCmdFind);
         case 'V': return shift && post(kCmdPreview);
         case VK_RETURN:
@@ -444,6 +538,7 @@ void App::showMenu() {
     add(menu, kCmdSave, str::kSave);
     add(menu, kCmdSaveAs, str::kSaveAs);
     add(menu, kCmdExport, str::kExport);
+    add(menu, kCmdCloseTab, str::kCloseTab);
     separator();
     add(menu, kCmdFind, str::kFind);
     separator();
@@ -454,6 +549,9 @@ void App::showMenu() {
     separator();
     add(menu, kCmdRegister, str::kRegister);
     add(menu, kCmdUnregister, str::kUnregister, false, registered);
+    separator();
+    if (*str::kCoffeeUrl) add(menu, kCmdSupport, str::kSupport);
+    add(menu, kCmdAbout, str::kAbout);
     RECT r;
     GetWindowRect(menuButton_, &r);
     TPMPARAMS avoid{sizeof avoid, r};
@@ -463,10 +561,13 @@ void App::showMenu() {
 
 void App::command(int id) {
     switch (id) {
-    case kCmdNew: platform::startSelf({}); break;
+    case kCmdNew: newTab(); break;
+    case kCmdCloseTab: closeTab(doc_); break;
+    case kCmdNextTab: stepTab(1); break;
+    case kCmdPreviousTab: stepTab(-1); break;
     case kCmdOpen: {
-        const std::wstring path = platform::openDialog(window_, startFolder(), {{str::kFilterMarkdown, L"*.md;*.markdown"}, {str::kFilterText, L"*.txt"}, {str::kFilterAll, L"*.*"}});
-        if (!path.empty()) openFile(path);
+        const auto paths = platform::openDialog(window_, startFolder(), {{str::kFilterMarkdown, L"*.md;*.markdown"}, {str::kFilterText, L"*.txt"}, {str::kFilterAll, L"*.*"}});
+        for (const std::wstring& p : paths) openFile(p);
         break;
     }
     case kCmdSave: save(); break;
@@ -504,6 +605,8 @@ void App::command(int id) {
             platform::tell(window_, str::kRegisterFailed);
         }
         break;
+    case kCmdAbout: platform::tellWithLinks(window_, str::kAboutTitle, str::kAboutDetail, {{str::kSupport, str::kCoffeeUrl}}); break;
+    case kCmdSupport: platform::openLink(str::kCoffeeUrl); break;
     case kCmdUnregister:
         if (registration::uninstall(HKEY_CURRENT_USER)) {
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
@@ -589,8 +692,29 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             }
         }
         break;
+    case WM_COPYDATA: {
+        const auto& data = *reinterpret_cast<COPYDATASTRUCT*>(l);
+        if (data.dwData != kCopyOpenFiles) return FALSE;
+        const std::wstring_view list(static_cast<const wchar_t*>(data.lpData), data.cbData / sizeof(wchar_t));
+        for (size_t at = 0, end; (end = list.find(L'\0', at)) != list.npos; at = end + 1) pending_.emplace_back(list.substr(at, end - at));
+        SetTimer(window_, kTimerPending, 1, nullptr);  // answer first, so the sender can finish
+        return TRUE;
+    }
+    case WM_MBUTTONUP: {
+        const int tab = tabAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+        if (tab >= 0) closeTab(docs_[size_t(tab)].get());
+        return 0;
+    }
+    case WM_MOUSELEAVE: hoverTab(-1); return 0;
     case WM_LBUTTONDOWN: {
         const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        bool onClose = false;
+        const int tab = tabAt(p, &onClose);
+        pressedClose_ = onClose ? tab : -1;
+        if (tab >= 0 && !onClose) {
+            activate(docs_[size_t(tab)].get());
+            SetFocus(editor_);
+        }
         const RECT d = dividerRect();
         if (settings_.preview && PtInRect(&d, p)) {
             dragging_ = true;
@@ -605,9 +729,23 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             split_ = std::clamp(double(GET_X_LPARAM(l)) / std::max(1L, c.right), 0.15, 0.85);
             layout();
             UpdateWindow(window_);
+        } else {
+            const int tab = tabAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            if (tab >= 0) {
+                TRACKMOUSEEVENT track{sizeof track, TME_LEAVE, window_, 0};
+                TrackMouseEvent(&track);
+            }
+            hoverTab(tab);
         }
         return 0;
-    case WM_LBUTTONUP: if (dragging_) ReleaseCapture(); return 0;
+    case WM_LBUTTONUP: {
+        if (dragging_) ReleaseCapture();
+        bool onClose = false;
+        const int tab = tabAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, &onClose), pressed = pressedClose_;
+        pressedClose_ = -1;
+        if (onClose && tab == pressed) closeTab(docs_[size_t(tab)].get());
+        return 0;
+    }
     case WM_CAPTURECHANGED: dragging_ = false; return 0;
     case WM_SETFOCUS: SetFocus(lastFocus_ && IsWindowVisible(lastFocus_) ? lastFocus_ : editor_); return 0;
     case WM_ACTIVATE:
@@ -626,7 +764,8 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             files.push_back(path);
         }
         DragFinish(drop);
-        for (const std::wstring& f : files) openFile(f);
+        pending_.insert(pending_.end(), files.begin(), files.end());
+        openPending();
         return 0;
     }
     case WM_TIMER:
@@ -635,13 +774,17 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             KillTimer(window_, kTimerDisk);
             checkDisk();
         }
+        if (w == kTimerPending) {
+            KillTimer(window_, kTimerPending);
+            openPending();
+        }
         if (w == kTimerRegistration) {
             KillTimer(window_, kTimerRegistration);
             offerRegistrationUpdate();
         }
         return 0;
     case kMsgStarted:
-        if (readOnly_) platform::tell(window_, platform::format(str::kDamaged, displayName()), str::kDamagedDetail);
+        warnIfDamaged();
         ensurePreview();
         SetTimer(window_, kTimerRegistration, 1500, nullptr);
         return 0;
@@ -649,17 +792,17 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
         watch();
         SetTimer(window_, kTimerDisk, 150, nullptr);
         return 0;
-    case WM_QUERYENDSESSION: return confirmClose();
+    case WM_QUERYENDSESSION: return !blocked() && confirmCloseAll();
     case WM_CLOSE:
-        if (busy_ || !confirmClose()) return 0;
+        if (blocked() || !confirmCloseAll()) return 0;
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
         rememberSize();
         platform::saveSettings(savedSettings_, settings_);
-        path_.clear();
+        doc_->path.clear();
         watch();
-        RemovePropW(window_, kFileProperty);
+        RemovePropW(window_, kInstanceProperty);
         preview_.reset();
         PostQuitMessage(0);
         return 0;

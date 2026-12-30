@@ -21,8 +21,8 @@ public:
     Preview(HWND pane, Host host);
     ~Preview();
 
-    // Text to show. `folder` is where local images are read from.
-    void show(std::string_view markdown, uint64_t revision, const std::wstring& folder);
+    // Text to show. The scroll position is remembered per `document`. `folder` is where local images are read from.
+    void show(std::string_view markdown, uint64_t revision, int64_t document, const std::wstring& folder);
     void setTheme(bool dark);
     void setZoom(double factor);
     void create();

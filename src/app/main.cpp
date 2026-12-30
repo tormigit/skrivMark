@@ -39,7 +39,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     std::vector<std::wstring> args(arguments + 1, arguments + count);
     LocalFree(arguments);
 
-    std::wstring path;
     if (!args.empty() && args[0].starts_with(L"--")) {
         const std::wstring& option = args[0];
         if (option == L"--export-html") return args.size() == 3 ? exportHtml(args[1], args[2]) : usage();
@@ -55,14 +54,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         return usage();
     }
-    if (args.size() > 1) return usage();
-    if (!args.empty()) {
-        path = fullPath(args[0]);
-        if (HWND open = findWindowFor(path)) {
-            focusWindow(open);
-            return kOk;
-        }
-    }
+    std::vector<std::wstring> paths;
+    for (const std::wstring& a : args) paths.push_back(fullPath(a));
+    // Explorer starts one process per selected file, all at once. The first one
+    // to own the mutex makes the window; the others wait for it and hand over.
+    // When a window has just been closed, the mutex becomes free instead.
+    const HANDLE first = CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME_W L"." + std::to_wstring(instanceKey())).c_str());
+    if (paths.empty()) paths.emplace_back();  // a new document
+    for (int i = 0; i < 250 && WaitForSingleObject(first, 20) == WAIT_TIMEOUT; ++i)
+        if (handToRunningWindow(paths)) return kOk;
+    std::erase(paths, std::wstring());
 
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (FAILED(OleInitialize(nullptr))) return kError;
@@ -71,8 +72,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     int code = kError;
     {
         App app;
-        if (app.create(instance, path, show)) code = app.run();
+        if (app.create(instance, paths, show)) code = app.run();
+        ReleaseMutex(first);
     }
     OleUninitialize();
+    if (first) CloseHandle(first);
     return code;
 }

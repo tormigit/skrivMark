@@ -1,14 +1,16 @@
+#include <algorithm>
+
 #include "app.h"
 #include "ids.h"
 #include "strings.h"
 
 namespace {
 
-BOOL CALLBACK matchFile(HWND window, LPARAM data) {
+BOOL CALLBACK matchInstance(HWND window, LPARAM data) {
     auto& search = *reinterpret_cast<std::pair<uint64_t, HWND>*>(data);
     wchar_t name[64];
     if (GetClassNameW(window, name, 64) && !wcscmp(name, kWindowClass) &&
-        reinterpret_cast<uint64_t>(GetPropW(window, kFileProperty)) == search.first) {
+        reinterpret_cast<uint64_t>(GetPropW(window, kInstanceProperty)) == search.first) {
         search.second = window;
         return FALSE;
     }
@@ -27,15 +29,20 @@ VOID CALLBACK folderChanged(PVOID window, BOOLEAN) { PostMessageW(static_cast<HW
 
 }  // namespace
 
-HWND findWindowFor(const std::wstring& path) {
-    std::pair<uint64_t, HWND> search{fileKey(path), nullptr};
-    EnumWindows(matchFile, reinterpret_cast<LPARAM>(&search));
-    return search.second;
-}
+uint64_t instanceKey() { return fileKey(platform::settingsFile()); }
 
-void focusWindow(HWND window) {
-    if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
-    SetForegroundWindow(window);
+bool handToRunningWindow(const std::vector<std::wstring>& paths) {
+    std::pair<uint64_t, HWND> search{instanceKey(), nullptr};
+    EnumWindows(matchInstance, reinterpret_cast<LPARAM>(&search));
+    if (!search.second) return false;
+    std::wstring list;  // each path ends with a null character
+    for (const std::wstring& p : paths) list += p + L'\0';
+    COPYDATASTRUCT data{kCopyOpenFiles, DWORD(list.size() * sizeof(wchar_t)), list.data()};
+    DWORD_PTR accepted = 0;
+    if (!SendMessageTimeoutW(search.second, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, &accepted) || !accepted) return false;
+    if (IsIconic(search.second)) ShowWindowAsync(search.second, SW_RESTORE);
+    SetForegroundWindow(search.second);
+    return true;
 }
 
 std::string exportPage(std::string_view markdown, const std::wstring& source) {
@@ -60,8 +67,101 @@ int exportHtml(const std::wstring& in, const std::wstring& out) {
     return writeFileAtomic(target, exportPage(decodeText(bytes).text, source)) ? kCannotWrite : kOk;
 }
 
-std::wstring App::displayName() const { return path_.empty() ? str::kUntitled : fileNameOf(path_); }
-std::wstring App::startFolder() const { return path_.empty() ? toWide(settings_.lastFolder) : folderOf(path_); }
+std::wstring App::displayName() const { return doc_->path.empty() ? str::kUntitled : fileNameOf(doc_->path); }
+// The file name, with its folder when two tabs would look the same.
+std::wstring App::tabName(const Document& doc) const {
+    if (doc.path.empty()) return str::kUntitled;
+    const std::wstring name = fileNameOf(doc.path);
+    for (const auto& other : docs_)
+        if (other.get() != &doc && !_wcsicmp(fileNameOf(other->path).c_str(), name.c_str())) return name + L" \u2013 " + fileNameOf(folderOf(doc.path));
+    return name;
+}
+
+Document* App::documentFor(const std::wstring& path) const {
+    const uint64_t key = fileKey(path);
+    for (const auto& d : docs_)
+        if (!d->path.empty() && d->key == key) return d.get();
+    return nullptr;
+}
+
+void App::activate(Document* doc) {
+    if (doc == doc_) return;
+    if (doc_) saveView();
+    doc_ = doc;
+    loading_ = true;
+    sci(SCI_SETDOCPOINTER, 0, doc->text);
+    loading_ = false;
+    sci(SCI_SETSCROLLWIDTH, 1);
+    restoreView();
+    applyEditorSettings();
+    noMatches_ = false;
+    watch();
+    updateTitle();
+    afterEdit();
+    SetTimer(window_, kTimerDisk, 50, nullptr);  // it may have changed while another tab was shown
+    warnIfDamaged();
+}
+
+void App::stepTab(int step) {
+    const auto it = std::find_if(docs_.begin(), docs_.end(), [&](const auto& d) { return d.get() == doc_; });
+    const size_t n = docs_.size();
+    activate(docs_[(size_t(it - docs_.begin()) + n + size_t(step + int(n))) % n].get());
+}
+
+void App::newTab() {
+    addDocument();
+    sci(SCI_SETSCROLLWIDTH, 1);
+    applyEditorSettings();
+    noMatches_ = false;
+    watch();
+    updateTitle();
+    afterEdit();
+    SetFocus(editor_);
+}
+
+void App::removeDocument(Document* doc) {
+    const auto it = std::find_if(docs_.begin(), docs_.end(), [&](const auto& d) { return d.get() == doc; });
+    const size_t i = size_t(it - docs_.begin());
+    if (doc == doc_ && docs_.size() > 1) activate(docs_[i ? i - 1 : 1].get());
+    const sptr_t text = doc->text;
+    docs_.erase(docs_.begin() + sptr_t(i));
+    sci(SCI_RELEASEDOCUMENT, 0, text);
+    hoveredTab_ = pressedClose_ = -1;
+    updateHeader();
+}
+
+bool App::closeTab(Document* doc) {
+    if (doc->dirty()) {
+        activate(doc);
+        if (!confirmClose()) return false;
+    }
+    if (docs_.size() == 1) DestroyWindow(window_);
+    else removeDocument(doc);
+    return true;
+}
+
+// Opens the files that other programs asked for, unless a dialog is open.
+void App::openPending() {
+    if (pending_.empty()) return;
+    if (blocked() || GetCapture()) {
+        SetTimer(window_, kTimerPending, 200, nullptr);
+        return;
+    }
+    std::vector<std::wstring> paths;
+    paths.swap(pending_);
+    for (const std::wstring& p : paths) {
+        if (!p.empty()) openFile(p);
+        else if (!doc_->path.empty() || sci(SCI_GETLENGTH)) newTab();
+    }
+}
+
+void App::warnIfDamaged() {
+    if (!doc_->readOnly || doc_->warned || !IsWindowVisible(window_)) return;
+    doc_->warned = true;
+    platform::tell(window_, platform::format(str::kDamaged, displayName()), str::kDamagedDetail);
+}
+
+std::wstring App::startFolder() const { return doc_->path.empty() ? toWide(settings_.lastFolder) : folderOf(doc_->path); }
 
 void App::setText(const Decoded& d) {
     loading_ = true;
@@ -77,17 +177,17 @@ void App::setText(const Decoded& d) {
     sci(SCI_SETEOLMODE, eol == Eol::CrLf ? SC_EOL_CRLF : eol == Eol::Cr ? SC_EOL_CR : SC_EOL_LF);
     // Indent with tabs only where the file already does.
     sci(SCI_SETUSETABS, d.text.find("\n\t") != d.text.npos && d.text.find("\n  ") == d.text.npos);
-    encoding_ = d.encoding;
-    readOnly_ = !d.lossless;
-    sci(SCI_SETREADONLY, readOnly_);
-    modified_ = deleted_ = false;
+    doc_->encoding = d.encoding;
+    doc_->readOnly = !d.lossless;
+    sci(SCI_SETREADONLY, doc_->readOnly);
+    doc_->modified = doc_->deleted = false;
     loading_ = false;
-    ++revision_;
+    doc_->revision = ++lastRevision_;
 }
 
 void App::adopt(const std::wstring& path) {
-    path_ = path;
-    SetPropW(window_, kFileProperty, reinterpret_cast<HANDLE>(fileKey(path)));
+    doc_->path = path;
+    doc_->key = fileKey(path);
     settings_.lastFolder = toUtf8(folderOf(path));
     watch();
 }
@@ -104,27 +204,33 @@ bool App::load(const std::wstring& path) {
     } else {
         setText(decodeText(bytes));
     }
-    stamp_ = stamp;
-    diskHash_ = hashBytes(bytes);
+    doc_->stamp = stamp;
+    doc_->diskHash = hashBytes(bytes);
     adopt(path);
     updateTitle();
     afterEdit();
+    warnIfDamaged();
     return true;
 }
 
 void App::openFile(const std::wstring& given) {
     const std::wstring path = fullPath(given);
-    if (HWND other = findWindowFor(path)) {
-        focusWindow(other);
-    } else if (path_.empty() && !modified_ && sci(SCI_GETLENGTH) == 0) {
+    if (Document* open = documentFor(path)) {
+        activate(open);
+    } else if (doc_->path.empty() && !doc_->modified && sci(SCI_GETLENGTH) == 0) {
         load(path);
     } else {
-        platform::startSelf(path);
+        Document* before = doc_;
+        newTab();
+        if (load(path)) return;
+        Document* failed = doc_;
+        activate(before);
+        removeDocument(failed);
     }
 }
 
 bool App::writeTo(const std::wstring& path) {
-    Encoding encoding = readOnly_ ? Encoding::Utf8 : encoding_;
+    Encoding encoding = doc_->readOnly ? Encoding::Utf8 : doc_->encoding;
     auto bytes = encodeText(text(), encoding);
     if (!bytes) {
         if (platform::ask(window_, platform::format(str::kEncodingQuestion, encodingName(encoding)), str::kEncodingDetail, {str::kUtf8Button}) != 0) return false;
@@ -135,22 +241,22 @@ bool App::writeTo(const std::wstring& path) {
         platform::tell(window_, platform::format(str::kSaveFailed, fileNameOf(path)), platform::errorText(error));
         return false;
     }
-    encoding_ = encoding;
-    stamp_ = fileStamp(path);
-    diskHash_ = hashBytes(*bytes);
-    deleted_ = readOnly_ = false;
+    doc_->encoding = encoding;
+    doc_->stamp = fileStamp(path);
+    doc_->diskHash = hashBytes(*bytes);
+    doc_->deleted = doc_->readOnly = false;
     sci(SCI_SETREADONLY, 0);
     sci(SCI_SETSAVEPOINT);
-    modified_ = false;
+    doc_->modified = false;
     updateTitle();
     return true;
 }
 
 bool App::save() {
-    if (path_.empty() || readOnly_) return saveAs();
-    if (stamp_.exists && fileStamp(path_) != stamp_) {
+    if (doc_->path.empty() || doc_->readOnly) return saveAs();
+    if (doc_->stamp.exists && fileStamp(doc_->path) != doc_->stamp) {
         std::string bytes;
-        if (!readFile(path_, bytes) && hashBytes(bytes) != diskHash_) {
+        if (!readFile(doc_->path, bytes) && hashBytes(bytes) != doc_->diskHash) {
             busy_ = true;
             const int choice = platform::ask(window_, platform::format(str::kChangedQuestion, displayName()), str::kOverwriteDetail, {str::kOverwriteButton});
             busy_ = false;
@@ -158,18 +264,18 @@ bool App::save() {
         }
     }
     busy_ = true;
-    const bool ok = writeTo(path_);
+    const bool ok = writeTo(doc_->path);
     busy_ = false;
     return ok;
 }
 
 bool App::saveAs() {
     busy_ = true;
-    const std::wstring path = platform::saveDialog(window_, startFolder(), path_.empty() ? std::wstring(str::kUntitled) + L".md" : displayName(), L"md", kMarkdownFilters);
+    const std::wstring path = platform::saveDialog(window_, startFolder(), doc_->path.empty() ? std::wstring(str::kUntitled) + L".md" : displayName(), L"md", kMarkdownFilters);
     busy_ = false;
     if (path.empty()) return false;
-    const HWND other = findWindowFor(path);
-    if (other && other != window_) {
+    const Document* other = documentFor(path);
+    if (other && other != doc_) {
         platform::tell(window_, platform::format(str::kOpenElsewhere, fileNameOf(path)));
         return false;
     }
@@ -184,12 +290,22 @@ bool App::saveAs() {
 }
 
 bool App::confirmClose() {
-    if (!dirty()) return true;
-    if (path_.empty() && sci(SCI_GETLENGTH) == 0) return true;
+    if (!doc_->dirty()) return true;
+    if (doc_->path.empty() && sci(SCI_GETLENGTH) == 0) return true;
     busy_ = true;
     const int choice = platform::ask(window_, platform::format(str::kSaveQuestion, displayName()), {}, {str::kSaveButton, str::kDontSaveButton});
     busy_ = false;
     return choice == 1 || (choice == 0 && save());
+}
+
+bool App::confirmCloseAll() {
+    // Nothing is thrown away before the last answer: a cancel leaves every tab as it was.
+    for (size_t i = 0; i < docs_.size(); ++i) {
+        if (!docs_[i]->dirty()) continue;
+        activate(docs_[i].get());
+        if (!confirmClose()) return false;
+    }
+    return true;
 }
 
 void App::watch() {
@@ -197,55 +313,57 @@ void App::watch() {
     if (change_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(change_);
     changeWait_ = nullptr;
     change_ = INVALID_HANDLE_VALUE;
-    if (path_.empty()) return;
-    change_ = FindFirstChangeNotificationW(folderOf(path_).c_str(), FALSE,
+    if (doc_->path.empty()) return;
+    change_ = FindFirstChangeNotificationW(folderOf(doc_->path).c_str(), FALSE,
                                            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME);
     if (change_ != INVALID_HANDLE_VALUE)
         RegisterWaitForSingleObject(&changeWait_, change_, folderChanged, window_, INFINITE, WT_EXECUTEONLYONCE);
 }
 
 void App::checkDisk() {
-    if (path_.empty() || busy_) return;
-    const FileStamp now = fileStamp(path_);
-    if (now == stamp_) return;
+    if (doc_->path.empty() || blocked()) return;
+    const FileStamp now = fileStamp(doc_->path);
+    if (now == doc_->stamp) return;
     if (!now.exists) {
-        if (!deleted_) {
-            deleted_ = true;
+        if (!doc_->deleted) {
+            doc_->deleted = true;
             updateTitle();
         }
         return;
     }
     std::string bytes;
-    if (readFile(path_, bytes)) {  // still being written
+    if (readFile(doc_->path, bytes)) {  // still being written
         SetTimer(window_, kTimerDisk, 500, nullptr);
         return;
     }
-    if (stamp_.exists && hashBytes(bytes) == diskHash_) {
-        stamp_ = now;
-        if (deleted_) {
-            deleted_ = false;
+    if (doc_->stamp.exists && hashBytes(bytes) == doc_->diskHash) {
+        doc_->stamp = now;
+        if (doc_->deleted) {
+            doc_->deleted = false;
             updateTitle();
         }
         return;
     }
-    if (modified_) {
+    if (doc_->modified) {
+        if (doc_->asked == now) return;                // cancelled; saving asks again
         if (GetForegroundWindow() != window_) return;  // asked when the window is used again
+        doc_->asked = now;
         busy_ = true;
         const int choice = platform::ask(window_, platform::format(str::kChangedQuestion, displayName()), str::kChangedDetail, {str::kReloadButton, str::kKeepButton});
         busy_ = false;
         if (choice != 0) {
             // The next save replaces this version without asking again only if that was the choice.
-            if (choice == 1) stamp_ = now, diskHash_ = hashBytes(bytes), deleted_ = false;
+            if (choice == 1) doc_->stamp = now, doc_->diskHash = hashBytes(bytes), doc_->deleted = false;
             updateTitle();
             return;
         }
     }
-    const sptr_t line = sci(SCI_GETFIRSTVISIBLELINE), caret = sci(SCI_GETCURRENTPOS);
+    saveView();
     setText(decodeText(bytes));
-    sci(SCI_GOTOPOS, uptr_t(caret));
-    sci(SCI_SETFIRSTVISIBLELINE, uptr_t(line));
-    stamp_ = now;
-    diskHash_ = hashBytes(bytes);
+    doc_->anchor = doc_->caret;
+    restoreView();
+    doc_->stamp = now;
+    doc_->diskHash = hashBytes(bytes);
     updateTitle();
     afterEdit();
 }
@@ -255,8 +373,8 @@ void App::exportDialog() {
     name = name.substr(0, name.find_last_of(L'.')) + L".html";
     const std::wstring path = platform::saveDialog(window_, startFolder(), name, L"html", {{str::kFilterHtml, L"*.html;*.htm"}});
     if (path.empty()) return;
-    const std::wstring source = path_.empty() ? folderOf(path) + L"\\" + str::kUntitled + L".md" : path_;
+    const std::wstring source = doc_->path.empty() ? folderOf(path) + L"\\" + str::kUntitled + L".md" : doc_->path;
     DWORD error = ERROR_ACCESS_DENIED;
-    if (path_.empty() || _wcsicmp(finalPath(path).c_str(), finalPath(path_).c_str())) error = writeFileAtomic(path, exportPage(text(), source));
+    if (doc_->path.empty() || _wcsicmp(finalPath(path).c_str(), finalPath(doc_->path).c_str())) error = writeFileAtomic(path, exportPage(text(), source));
     if (error) platform::tell(window_, platform::format(str::kExportFailed, fileNameOf(path)), platform::errorText(error));
 }

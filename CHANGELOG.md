@@ -2,7 +2,7 @@
 
 This project uses [semantic versioning](https://semver.org).
 
-## 0.1.0 (not released)
+## 0.1.0
 
 - Editor with Markdown highlighting, find, word wrap, line numbers and zoom.
 - Tabs. Files opened later join the window that is already open.

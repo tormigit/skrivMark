@@ -195,6 +195,22 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
                 if (pending) update();
                 return S_OK;
             }).Get(), nullptr);
+        view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
+            [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+                COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+                if (FAILED(args->get_ProcessFailedKind(&kind)) ||
+                    (kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)) return S_OK;
+                // Let go of everything, so that create() can start again. The copies keep this handler alive until it is done.
+                const auto self = shared_from_this();
+                const auto oldView = view;
+                const auto oldController = controller;
+                view = nullptr;
+                controller = nullptr;
+                environment = nullptr;
+                loaded = pending = false;
+                if (oldController) oldController->Close();
+                return self->fail(str::kPreviewStopped);
+            }).Get(), nullptr);
         controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
             [this](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
                 COREWEBVIEW2_KEY_EVENT_KIND kind;

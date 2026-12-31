@@ -83,7 +83,7 @@ These commands are stable, so other programs can rely on them.
 | Command | Action |
 |---|---|
 | `skrivmark.exe "a.md" "b.md"` | Opens one or more files as tabs. If skrivMark is running, they open in that window, and this process ends at once |
-| `skrivmark.exe --export-html "in.md" "out.html"` | Converts to one self-contained HTML file, without a window |
+| `skrivmark.exe --export-html "in.md" "out.html"` | Converts to one self-contained HTML file, without a window. Holds up to 256 MB of images |
 | `skrivmark.exe --register` / `--unregister` | Adds or removes the registration for the current user |
 | `skrivmark.exe --version` | Prints the version |
 
@@ -108,6 +108,8 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 The result is `build\Release\skrivmark.exe`. `tests/ui/ui_tests.py` drives the real app and needs Python with `pillow` and `websockets`; set `APP_EXE` to the path of the `.exe`.
+
+`tests/ui/hostile.py` attacks the app with fake DLLs, forged messages, locked files, a full disk and hostile Markdown. For the DLL part, build the target `plant` and set `PLANT` to the path of `plant.dll`. The target `fuzz` feeds random text to the parser, with AddressSanitizer.
 
 ## Uninstall
 

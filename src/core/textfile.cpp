@@ -44,6 +44,12 @@ struct Handle {
     ~Handle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
 };
 
+// Without the \\?\ in front that long paths have.
+std::wstring withoutPrefix(const std::wstring& path) {
+    if (path.starts_with(L"\\\\?\\UNC\\")) return L"\\\\" + path.substr(8);
+    return path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
+}
+
 }  // namespace
 
 std::wstring toWide(std::string_view s) { return widen(s, CP_UTF8, 0).value_or(std::wstring()); }
@@ -136,10 +142,14 @@ unsigned long writeFileAtomic(const std::wstring& path, std::string_view bytes) 
     const bool exists = attributes != INVALID_FILE_ATTRIBUTES;
     if (exists && (attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY))) return ERROR_ACCESS_DENIED;
 
+    // A short name, because the name of the file itself may already be as long as is allowed.
+    const size_t name = target.find_last_of(L"\\/") + 1;
+    std::wstring start = target.substr(0, std::min(target.size(), name + 60));
+    if (IS_HIGH_SURROGATE(start.back())) start.pop_back();
     std::wstring temp;
     HANDLE h = INVALID_HANDLE_VALUE;
     for (int i = 0; i < 100 && h == INVALID_HANDLE_VALUE; ++i) {
-        temp = target + L".~" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(i) + L".tmp";
+        temp = fullPath(start + L".~" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(i) + L".tmp");
         h = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS) return GetLastError();
     }
@@ -189,20 +199,20 @@ std::wstring fullPath(const std::wstring& path) {
     if (!n) return path;
     std::wstring out(n, L'\0');
     out.resize(GetFullPathNameW(path.c_str(), n, out.data(), nullptr));
-    return out;
+    // Most PCs refuse longer paths without this prefix.
+    if (out.size() < MAX_PATH || out.starts_with(L"\\\\?\\") || out.starts_with(L"\\\\.\\")) return out;
+    return out.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + out.substr(2) : L"\\\\?\\" + out;
 }
 
 std::wstring finalPath(const std::wstring& path) {
-    Handle f{CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+    Handle f{CreateFileW(fullPath(path).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                          FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
     if (f.h == INVALID_HANDLE_VALUE) return fullPath(path);
     const DWORD n = GetFinalPathNameByHandleW(f.h, nullptr, 0, FILE_NAME_NORMALIZED);
     std::wstring out(n, L'\0');
     if (n) out.resize(GetFinalPathNameByHandleW(f.h, out.data(), n, FILE_NAME_NORMALIZED));
     if (out.empty()) return fullPath(path);
-    if (out.starts_with(L"\\\\?\\UNC\\")) return L"\\\\" + out.substr(8);
-    if (out.starts_with(L"\\\\?\\") && out.size() < MAX_PATH) return out.substr(4);
-    return out;
+    return out.size() < MAX_PATH ? withoutPrefix(out) : out;
 }
 
 std::wstring folderOf(const std::wstring& path) {
@@ -237,11 +247,11 @@ std::wstring localImage(const std::wstring& folder, std::string_view src) {
     if (name.empty() || name.find(L':') != name.npos || name.find(L'\0') != name.npos || name[0] == L'\\') return {};
     if ((L"\\" + name + L"\\").find(L"\\..\\") != std::wstring::npos) return {};
     if (imageType(name).empty()) return {};
-    std::wstring root = finalPath(folder);
+    std::wstring root = withoutPrefix(finalPath(folder));
     if (root.back() != L'\\') root += L'\\';
-    const std::wstring path = finalPath(root + name);
+    const std::wstring path = finalPath(root + name), plain = withoutPrefix(path);
     // Links inside the folder must not lead out of it.
-    if (path.size() <= root.size() || _wcsnicmp(path.c_str(), root.c_str(), root.size()) != 0) return {};
+    if (plain.size() <= root.size() || _wcsnicmp(plain.c_str(), root.c_str(), root.size()) != 0) return {};
     const DWORD attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
     return path;

@@ -67,6 +67,7 @@ inline constexpr const wchar_t* kFilterAll = L"All files";
 
 inline constexpr const wchar_t* kNoRuntime =
     L"The preview needs the Microsoft Edge WebView2 Runtime, which is not installed. Editing still works.";
+inline constexpr const wchar_t* kPreviewStopped = L"The preview stopped. Turn it off and on to start it again.";
 inline constexpr const wchar_t* kPreviewFailed = L"The preview could not start. Editing still works.";
 
 inline constexpr const wchar_t* kRegistered = L"Choose " APP_NAME_W L" next to .md in the Settings window that opens now.";

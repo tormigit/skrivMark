@@ -13,3 +13,5 @@ This project uses [semantic versioning](https://semver.org).
 - Light and dark theme.
 - Registration as a Markdown app for the current user.
 - About and Buy me a coffee, at the bottom of the menu.
+- Checked against hostile files and programs: `tests/ui/hostile.py` and `tests/fuzz.cpp`.
+- Export leaves out images after the first 256 MB, so that a small file cannot fill the memory.

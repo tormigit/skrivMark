@@ -50,6 +50,15 @@ void roundBox(HDC dc, const RECT& r, int radius, int border, uint32_t around, ui
     DeleteDC(big);
 }
 
+// Any program can send WM_DROPFILES with a made-up handle, and reading that one fails.
+UINT droppedFiles(HDROP drop) {
+    __try {
+        return DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 }  // namespace
 
 bool App::create(HINSTANCE instance, const std::vector<std::wstring>& paths, int show) {
@@ -653,6 +662,7 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (l && HIWORD(w) != BN_CLICKED && HIWORD(w) != BN_DOUBLECLICKED) return 0;
+        if (blocked()) return 0;  // for example a second "close tab" while the first one asks
         command(LOWORD(w));
         return 0;
     case WM_DRAWITEM: drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE;
@@ -756,7 +766,8 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_DROPFILES: {
         HDROP drop = reinterpret_cast<HDROP>(w);
-        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        const UINT count = droppedFiles(drop);
+        if (!count) return 0;
         std::vector<std::wstring> files;
         for (UINT i = 0; i < count; ++i) {
             std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
@@ -779,6 +790,7 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
             openPending();
         }
         if (w == kTimerRegistration) {
+            if (blocked()) return 0;  // tries again after the next 1.5 seconds
             KillTimer(window_, kTimerRegistration);
             offerRegistrationUpdate();
         }
@@ -793,6 +805,12 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
         SetTimer(window_, kTimerDisk, 150, nullptr);
         return 0;
     case WM_QUERYENDSESSION: return !blocked() && confirmCloseAll();
+    case WM_ENDSESSION:  // Windows ends the process after this, without WM_DESTROY
+        if (w) {
+            rememberSize();
+            platform::saveSettings(savedSettings_, settings_);
+        }
+        return 0;
     case WM_CLOSE:
         if (blocked() || !confirmCloseAll()) return 0;
         DestroyWindow(window_);

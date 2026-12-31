@@ -25,6 +25,8 @@ uint64_t fileKey(const std::wstring& path) {
 
 constexpr platform::Filters kMarkdownFilters = {{str::kFilterMarkdown, L"*.md;*.markdown"}, {str::kFilterText, L"*.txt"}, {str::kFilterAll, L"*.*"}};
 
+constexpr uint64_t kMaxExportImages = 256u << 20;
+
 VOID CALLBACK folderChanged(PVOID window, BOOLEAN) { PostMessageW(static_cast<HWND>(window), kMsgFileChanged, 0, 0); }
 
 }  // namespace
@@ -46,11 +48,14 @@ bool handToRunningWindow(const std::vector<std::wstring>& paths) {
 }
 
 std::string exportPage(std::string_view markdown, const std::wstring& source) {
+    // A tiny file can name the same large image thousands of times, so there is a limit.
+    uint64_t room = kMaxExportImages;
     md::RenderOptions o;
     o.image = [&](const std::string& src) {
         const std::wstring path = localImage(folderOf(source), src);
         std::string bytes;
-        if (path.empty() || readFile(path, bytes)) return std::string();
+        if (path.empty() || fileStamp(path).size > room || readFile(path, bytes)) return std::string();
+        room -= std::min<uint64_t>(room, bytes.size());
         return "data:" + imageType(path) + ";base64," + md::base64(bytes);
     };
     std::wstring title = fileNameOf(source);
@@ -243,6 +248,7 @@ bool App::writeTo(const std::wstring& path) {
     }
     doc_->encoding = encoding;
     doc_->stamp = fileStamp(path);
+    doc_->key = fileKey(path);  // a new file has its final path only now
     doc_->diskHash = hashBytes(*bytes);
     doc_->deleted = doc_->readOnly = false;
     sci(SCI_SETREADONLY, 0);
@@ -254,7 +260,7 @@ bool App::writeTo(const std::wstring& path) {
 
 bool App::save() {
     if (doc_->path.empty() || doc_->readOnly) return saveAs();
-    if (doc_->stamp.exists && fileStamp(doc_->path) != doc_->stamp) {
+    if (fileStamp(doc_->path) != doc_->stamp) {  // also when somebody else has made a file with this new name
         std::string bytes;
         if (!readFile(doc_->path, bytes) && hashBytes(bytes) != doc_->diskHash) {
             busy_ = true;
@@ -271,9 +277,10 @@ bool App::save() {
 
 bool App::saveAs() {
     busy_ = true;
-    const std::wstring path = platform::saveDialog(window_, startFolder(), doc_->path.empty() ? std::wstring(str::kUntitled) + L".md" : displayName(), L"md", kMarkdownFilters);
+    const std::wstring chosen = platform::saveDialog(window_, startFolder(), doc_->path.empty() ? std::wstring(str::kUntitled) + L".md" : displayName(), L"md", kMarkdownFilters);
     busy_ = false;
-    if (path.empty()) return false;
+    if (chosen.empty()) return false;
+    const std::wstring path = fullPath(chosen);
     const Document* other = documentFor(path);
     if (other && other != doc_) {
         platform::tell(window_, platform::format(str::kOpenElsewhere, fileNameOf(path)));

@@ -21,6 +21,8 @@ using Microsoft::WRL::ComPtr;
 namespace platform {
 namespace {
 
+constexpr uint64_t kMaxSettings = 1 << 20;
+
 std::wstring folderFor(const wchar_t* variable, const KNOWNFOLDERID& id) {
     wchar_t buffer[2048];
     const DWORD n = GetEnvironmentVariableW(variable, buffer, 2048);
@@ -109,12 +111,18 @@ std::wstring webViewFolder() { return folderFor(L"LOCALAPPDATA", FOLDERID_LocalA
 
 Settings loadSettings() {
     std::string json;
-    return readFile(settingsFile(), json) ? Settings() : parseSettings(json);
+    const std::wstring path = settingsFile();
+    if (fileStamp(path).size > kMaxSettings) return {};  // not ours any more
+    return readFile(path, json) ? Settings() : parseSettings(json);
 }
 
 void saveSettings(Settings& base, const Settings& mine) {
     if (mine == base) return;
     const std::wstring path = settingsFile();
+    // When another program has the file locked, its content is unknown: keep it.
+    std::string json;
+    const DWORD error = readFile(path, json);
+    if (error && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_TOO_LARGE) return;
     CreateDirectoryW(folderOf(path).c_str(), nullptr);
     writeFileAtomic(path, writeSettings(mergeSettings(base, mine, loadSettings())));
     base = mine;

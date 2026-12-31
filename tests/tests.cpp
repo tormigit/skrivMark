@@ -98,6 +98,25 @@ static void saving() {
 }
 
 // Toggles every box and checks that exactly that character changes.
+// This program has no manifest for long paths, so it sees what most PCs see: a limit of 260 characters.
+static void longPaths() {
+    const std::wstring folder = root + L"\\lang " + std::wstring(235 - root.size() - 6, L'k');
+    CHECK(CreateDirectoryW(folder.c_str(), nullptr));
+    const std::wstring file = fullPath(folder + L"\\" + std::wstring(200, L'f') + L".png"), longest = fullPath(folder + L"\\" + std::wstring(255, L'g'));
+    CHECK(file.starts_with(L"\\\\?\\") && fullPath(file) == file && fullPath(L"C:\\a.md") == L"C:\\a.md");
+    CHECK(fullPath(L"\\\\server\\share\\" + std::wstring(300, L'a')).starts_with(L"\\\\?\\UNC\\server\\share\\a"));
+    for (const std::wstring& path : {file, longest}) {
+        CHECK(writeFileAtomic(path, "first") == 0);
+        CHECK(writeFileAtomic(path, "second") == 0);
+        CHECK(read(path) == "second");
+        CHECK(finalPath(path) == path);
+    }
+    CHECK(!localImage(folder, std::string(200, 'f') + ".png").empty());
+    CHECK(localImage(folder + L"\\missing", "../" + std::string(200, 'f') + ".png").empty());
+    for (const std::wstring& path : {file, longest}) CHECK(DeleteFileW(path.c_str()));
+    CHECK(filesIn(folder) == 0);
+}
+
 static void toggles(const std::string& text, size_t expected) {
     const auto tasks = md::findTasks(text);
     if (tasks.size() != expected) printf("  %zu boxes, expected %zu in:\n%s\n", tasks.size(), expected, text.c_str());
@@ -289,6 +308,7 @@ int main() {
     CreateDirectoryW(root.c_str(), nullptr);
     roundTrip();
     saving();
+    longPaths();
     checkboxes();
     enter();
     rendering();

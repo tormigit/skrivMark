@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
-add_compile_options(/utf-8 /permissive- /Gy /Gw $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+add_compile_options(/utf-8 /permissive- /Gy /Gw $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:C,CXX>:/guard:cf>)
 
 # --- Pinned dependencies -----------------------------------------------------
 include(FetchContent)
@@ -57,9 +57,19 @@ string(REPLACE "${WIN_OLD}" "D2D1_RENDER_TARGET_TYPE_SOFTWARE,\n\t\t\t{ DXGI_FOR
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/ScintillaWin.cxx" CONTENT "${WIN_SRC}" @ONLY)
 list(FILTER SCINTILLA_SRC EXCLUDE REGEX "ScintillaWin\\.cxx$")
 list(APPEND SCINTILLA_SRC "${CMAKE_BINARY_DIR}/generated/ScintillaWin.cxx")
+# The Markdown lexer searches the rest of the line at every sign before it makes a cheap
+# test. A long row of ` * or _ could stop the app for minutes, so the test comes first.
+file(READ "${lexilla_SOURCE_DIR}/lexers/LexMarkdown.cxx" LEX_SRC)
+set(LEX_OLD "bool IsCompleteStyleRegion(StyleContext &sc, const char *token) {\n")
+string(FIND "${LEX_SRC}" "${LEX_OLD}" LEX_FOUND)
+if(LEX_FOUND EQUAL -1)
+  message(FATAL_ERROR "LexMarkdown.cxx has changed: update the long line patch.")
+endif()
+string(REPLACE "${LEX_OLD}" "${LEX_OLD}    if (!AtTermStart(sc)) return false;\n" LEX_SRC "${LEX_SRC}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/LexMarkdown.cxx" CONTENT "${LEX_SRC}" @ONLY)
 # Only the Markdown lexer is compiled, which keeps the .exe small.
 file(GLOB LEXLIB_SRC "${lexilla_SOURCE_DIR}/lexlib/*.cxx")
-add_library(editor STATIC ${SCINTILLA_SRC} ${LEXLIB_SRC} "${lexilla_SOURCE_DIR}/lexers/LexMarkdown.cxx")
+add_library(editor STATIC ${SCINTILLA_SRC} ${LEXLIB_SRC} "${CMAKE_BINARY_DIR}/generated/LexMarkdown.cxx")
 target_include_directories(editor
   PUBLIC "${scintilla_SOURCE_DIR}/include" "${lexilla_SOURCE_DIR}/include" "${lexilla_SOURCE_DIR}/lexlib"
   PRIVATE "${scintilla_SOURCE_DIR}/src" "${scintilla_SOURCE_DIR}/win32")
@@ -84,7 +94,8 @@ target_include_directories(app PRIVATE src/app res "${CMAKE_BINARY_DIR}/generate
 target_compile_options(app PRIVATE /W4)
 target_link_libraries(app PRIVATE core editor "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib"
   comctl32 comdlg32 shell32 shlwapi dwmapi uxtheme bcrypt version)
-target_link_options(app PRIVATE /OPT:REF /OPT:ICF /INCREMENTAL:NO /DYNAMICBASE /NXCOMPAT /GUARD:CF)
+target_link_options(app PRIVATE /OPT:REF /OPT:ICF /INCREMENTAL:NO /DYNAMICBASE /NXCOMPAT /GUARD:CF /CETCOMPAT
+  /DEPENDENTLOADFLAG:0x800)  # Windows DLLs only from System32, never from the folder of the .exe
 
 # --- Tests -------------------------------------------------------------------
 enable_testing()
@@ -93,3 +104,10 @@ target_include_directories(core_tests PRIVATE src/app "${CMAKE_BINARY_DIR}/gener
 target_link_libraries(core_tests PRIVATE core advapi32 shell32 ole32)
 target_compile_options(core_tests PRIVATE /W4)
 add_test(NAME core COMMAND core_tests)
+
+# Built only when asked for: a stand-in DLL for tests/ui/hostile.py, and the fuzzer.
+add_library(plant SHARED EXCLUDE_FROM_ALL tests/plant.cpp)
+add_executable(fuzz EXCLUDE_FROM_ALL tests/fuzz.cpp src/core/markdown.cpp src/core/textfile.cpp src/core/settings.cpp
+  "${md4c_SOURCE_DIR}/src/md4c.c" "${md4c_SOURCE_DIR}/src/entity.c")
+target_include_directories(fuzz PRIVATE src/core "${md4c_SOURCE_DIR}/src")
+target_compile_options(fuzz PRIVATE /fsanitize=address /fsanitize=fuzzer /Zi)

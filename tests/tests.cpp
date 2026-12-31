@@ -97,7 +97,6 @@ static void saving() {
     CHECK(filesIn(folder) == 1);
 }
 
-// Toggles every box and checks that exactly that character changes.
 // This program has no manifest for long paths, so it sees what most PCs see: a limit of 260 characters.
 static void longPaths() {
     const std::wstring folder = root + L"\\lang " + std::wstring(235 - root.size() - 6, L'k');
@@ -117,6 +116,7 @@ static void longPaths() {
     CHECK(filesIn(folder) == 0);
 }
 
+// Toggles every box and checks that exactly that character changes.
 static void toggles(const std::string& text, size_t expected) {
     const auto tasks = md::findTasks(text);
     if (tasks.size() != expected) printf("  %zu boxes, expected %zu in:\n%s\n", tasks.size(), expected, text.c_str());
@@ -306,6 +306,7 @@ int main() {
     GetTempPathW(MAX_PATH, temp);
     root = std::wstring(temp) + L"core tests æøå " + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(root.c_str(), nullptr);
+    root = finalPath(root);  // the folder can have a short name in front, such as RUNNER~1
     roundTrip();
     saving();
     longPaths();

@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -107,6 +108,9 @@ Settings parseSettings(std::string_view json) {
     number("height", out.height, 200, 10000);
     flag("maximized", out.maximized);
     flag("preview", out.preview);
+    text("recent", out.recent);
+    text("session", out.session);
+    text("active", out.active);
     return out;
 }
 
@@ -116,7 +120,24 @@ std::string writeSettings(const Settings& s) {
            flag(s.lineNumbers) + ",\n  \"zoom\": " + std::to_string(s.zoom) + ",\n  \"lastFolder\": " +
            quoted(s.lastFolder) + ",\n  \"width\": " + std::to_string(s.width) + ",\n  \"height\": " +
            std::to_string(s.height) + ",\n  \"maximized\": " + flag(s.maximized) + ",\n  \"preview\": " +
-           flag(s.preview) + "\n}\n";
+           flag(s.preview) + ",\n  \"recent\": " + quoted(s.recent) + ",\n  \"session\": " + quoted(s.session) +
+           ",\n  \"active\": " + quoted(s.active) + "\n}\n";
+}
+
+std::vector<std::string> splitPaths(std::string_view list) {
+    std::vector<std::string> out;
+    while (!list.empty()) {
+        const size_t end = std::min(list.find('|'), list.size());
+        if (end) out.emplace_back(list.substr(0, end));
+        list.remove_prefix(std::min(end + 1, list.size()));
+    }
+    return out;
+}
+
+std::string joinPaths(const std::vector<std::string>& paths) {
+    std::string out;
+    for (const std::string& p : paths) out += (out.empty() ? "" : "|") + p;
+    return out;
 }
 
 Settings mergeSettings(const Settings& base, const Settings& mine, const Settings& disk) {
@@ -131,5 +152,8 @@ Settings mergeSettings(const Settings& base, const Settings& mine, const Setting
     take(&Settings::height);
     take(&Settings::maximized);
     take(&Settings::preview);
+    take(&Settings::recent);
+    take(&Settings::session);
+    take(&Settings::active);
     return out;
 }

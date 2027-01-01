@@ -59,6 +59,18 @@ UINT droppedFiles(HDROP drop) {
     }
 }
 
+std::wstring shortened(const std::wstring& s, size_t most) {
+    return s.size() <= most ? s : s.substr(0, most / 2 - 1) + L"\u2026" + s.substr(s.size() - most / 2);
+}
+
+// "&1 name   folder"; "&" in a name must be doubled to be shown.
+std::wstring recentLabel(size_t number, const std::wstring& path) {
+    const std::wstring name = shortened(fileNameOf(path), 50) + L"\t" + shortened(folderOf(path), 50);
+    std::wstring out = (number == 10 ? L"1&0" : L"&" + std::to_wstring(number)) + L"  ";
+    for (wchar_t c : name) out.append(c == L'&' ? 2 : 1, c);
+    return out;
+}
+
 }  // namespace
 
 bool App::create(HINSTANCE instance, const std::vector<std::wstring>& paths, int show) {
@@ -112,6 +124,7 @@ bool App::create(HINSTANCE instance, const std::vector<std::wstring>& paths, int
 
     SetPropW(window_, kInstanceProperty, reinterpret_cast<HANDLE>(instanceKey()));
     updateTitle();
+    restoreSession();
     for (const std::wstring& p : paths) openFile(p);
     layout();
     ShowWindow(window_, settings_.maximized && show == SW_SHOWNORMAL ? SW_SHOWMAXIMIZED : show);
@@ -532,7 +545,7 @@ bool App::handleKey(UINT key) {
 
 void App::showMenu() {
     const bool registered = !registration::registeredExe(HKEY_CURRENT_USER).empty();
-    HMENU theme = CreatePopupMenu(), menu = CreatePopupMenu();
+    HMENU theme = CreatePopupMenu(), recent = CreatePopupMenu(), menu = CreatePopupMenu();
     const auto add = [](HMENU m, int id, const wchar_t* text, bool on = false, bool enabled = true) {
         AppendMenuW(m, MF_STRING | (on ? MF_CHECKED : 0u) | (enabled ? 0u : MF_GRAYED), UINT_PTR(id), text);
     };
@@ -544,6 +557,15 @@ void App::showMenu() {
                        UINT(settings_.theme == "dark" ? kCmdThemeDark : settings_.theme == "light" ? kCmdThemeLight : kCmdThemeSystem), MF_BYCOMMAND);
     add(menu, kCmdNew, str::kNew);
     add(menu, kCmdOpen, str::kOpen);
+    recentShown_.clear();
+    for (const std::string& p : splitPaths(settings_.recent)) {
+        if (recentShown_.size() == kCmdRecentClear - kCmdRecent) break;
+        recentShown_.push_back(toWide(p));
+        add(recent, kCmdRecent + int(recentShown_.size()) - 1, recentLabel(recentShown_.size(), recentShown_.back()).c_str());
+    }
+    AppendMenuW(recent, MF_SEPARATOR, 0, nullptr);
+    add(recent, kCmdRecentClear, str::kRecentClear);
+    AppendMenuW(menu, MF_POPUP | (recentShown_.empty() ? MF_GRAYED : 0u), reinterpret_cast<UINT_PTR>(recent), str::kRecent);
     add(menu, kCmdSave, str::kSave);
     add(menu, kCmdSaveAs, str::kSaveAs);
     add(menu, kCmdExport, str::kExport);
@@ -569,6 +591,11 @@ void App::showMenu() {
 }
 
 void App::command(int id) {
+    if (id >= kCmdRecent && id < kCmdRecentClear) {
+        const size_t i = size_t(id - kCmdRecent);
+        if (i < recentShown_.size()) openRecent(std::wstring(recentShown_[i]));
+        return;
+    }
     switch (id) {
     case kCmdNew: newTab(); break;
     case kCmdCloseTab: closeTab(doc_); break;
@@ -579,6 +606,7 @@ void App::command(int id) {
         for (const std::wstring& p : paths) openFile(p);
         break;
     }
+    case kCmdRecentClear: settings_.recent.clear(); break;
     case kCmdSave: save(); break;
     case kCmdSaveAs: saveAs(); break;
     case kCmdExport: exportDialog(); break;
@@ -808,6 +836,7 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
     case WM_ENDSESSION:  // Windows ends the process after this, without WM_DESTROY
         if (w) {
             rememberSize();
+            rememberSession();
             platform::saveSettings(savedSettings_, settings_);
         }
         return 0;
@@ -817,6 +846,7 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_DESTROY:
         rememberSize();
+        rememberSession();
         platform::saveSettings(savedSettings_, settings_);
         doc_->path.clear();
         watch();

@@ -1,5 +1,5 @@
 """UI tests. Needs Python with pillow and websockets, and a release build in build/.
-Usage: python tests/ui/ui_tests.py [editor|files|tabs|about|cli|preview ...]   (default: all, in parallel)
+Usage: python tests/ui/ui_tests.py [editor|files|tabs|recent|about|cli|preview ...]   (default: all, in parallel)
 Screenshots of the sample document: python tests/ui/ui_tests.py screenshots
 """
 from driver import *
@@ -136,6 +136,38 @@ def tabs():
     for _ in range(12): u.SendMessageW(w,0x111,NEXT,0); seen.add(title(w))
     ok(len(seen)==12,f'with 12 tabs ({len(seen)})'); u.PostMessageW(w,0x10,0,0); alive[0].wait(5)
     q=App(wr('q.md',b'x\n')); q.cmd(NEXT); ok(True,'next tab with one file does nothing'); q.close()
+def recent():
+    MENU,CLOSE,NEXT,PREV,NEW=114,119,120,121,100
+    menus=lambda a:[h for h in tops(a.p.pid,'#32768') if u.IsWindowVisible(h)]
+    press=lambda a,c:(u.PostMessageW(a.w,0x100,ord(c) if isinstance(c,str) else c,1),time.sleep(.4))
+    u.SendMessageW.restype=C.c_ssize_t; u.GetMenuStringW.argtypes=[C.c_void_p,W.UINT,W.LPWSTR,C.c_int,W.UINT]; u.GetMenuItemCount.argtypes=[C.c_void_p]
+    def opened(a):   # opens the menu and then Open recent; returns the texts in the list
+        a.cmd(MENU,False); time.sleep(.5); press(a,'R'); m=menus(a)
+        if len(m)<2: return []
+        h=next(x for x in (u.SendMessageW(w,0x1E1,0,0) for w in m) if (lambda b:(u.GetMenuStringW(x,210,b,300,0),b.value)[1])(C.create_unicode_buffer(300)) and u.GetMenuItemCount(x)<14)
+        r=[]
+        for i in range(u.GetMenuItemCount(h)-2): b=C.create_unicode_buffer(300); u.GetMenuStringW(h,i,b,300,0x400); r.append(b.value)
+        return r
+    def away(a): press(a,0x1B); press(a,0x1B); press(a,0x1B)
+    def names(a,n):   # the tabs in order, from the one shown
+        r=[]
+        for _ in range(n): r.append(title(a.w).split(' \u2013 ')[0]); a.cmd(NEXT)
+        return r
+    f=[wr(n,('# '+n+'\n').encode()) for n in ('en.md','to & æ.md','tre.md')]
+    a=App(); ok(title(a.w).startswith('Untitled'),'first start: an empty tab'); ok(opened(a)==[],'  Open recent is greyed out'); away(a); a.close(); h=a.home
+    a=App(home=h); ok(title(a.w).startswith('Untitled'),'nothing was open: an empty tab again'); a.close()
+    a=App(*f,home=h); a.cmd(NEW); a.cmd(PREV); a.cmd(PREV); a.close()
+    a=App(home=h); ok(names(a,3)==['to & æ.md','tre.md','en.md'] and title(a.w).startswith('to & æ.md'),'all files come back in order, with the same one in front; the empty tab does not')
+    l=opened(a); ok(len(l)==3 and l[0].startswith('&1  tre.md\t') and l[1].startswith('&2  to && æ.md\t'),f'recent list, newest first {[x.split(chr(9))[0] for x in l]}'); a.shot(os.path.join(S,'skrivmark-recent.png'),menus(a)[0]); away(a)
+    a.cmd(CLOSE); a.sync(.3); ok('to & æ.md' not in names(a,2),'tab closed'); opened(a); press(a,'2'); a.sync(.4); ok(title(a.w).startswith('to & æ.md') and a.text()=='# to & æ.md\n','opened again from the list')
+    ok(opened(a)[0].startswith('&1  to && æ.md'),'  and is now on top'); press(a,'2'); a.sync(.4); ok(title(a.w).startswith('tre.md'),'a file that is open is shown'); ok(len(set(names(a,3)))==3,'  not opened twice')
+    os.remove(f[2]); a.close(); a=App(home=h); a.sync(.3); ok(sorted(set(names(a,4)))==['en.md','to & æ.md'] and a.dialog() is None,'a deleted file is left out without a message'); ok(not os.path.exists(f[2]),'  and not made')
+    l=opened(a); i=[x.split('\t')[0][4:] for x in l].index('tre.md'); press(a,str(i+1)); ok(a.dialog() is not None,'choosing a deleted file gives a message'); a.answer(1); ok(not any('tre.md' in x for x in opened(a)),'  and takes it out of the list'); away(a)
+    n=wr('fire.md',b'# fire\n'); a.close(); a=App(n,home=h); a.sync(.3); ok(title(a.w).startswith('fire.md') and set(names(a,3))=={'fire.md','en.md','to & æ.md'},'started with a file: that one in front, the others are back too'); a.close()
+    k.CreateFileW.restype=C.c_void_p; x=k.CreateFileW(f[0],0xC0000000,0,None,3,0,None); a=App(home=h); a.sync(.3); ok(a.dialog() is None and set(names(a,3))=={'fire.md','to & æ.md'},'a locked file is left out without a message'); k.CloseHandle(C.c_void_p(x))
+    many=[wr(f'nr {i}.md',b'x') for i in range(12)]; r=subprocess.run([EXE,*many],env=dict(os.environ,APPDATA=h,LOCALAPPDATA=h),timeout=8); a.sync(.6); l=opened(a); ok(len(l)==10 and l[0].startswith('&1  nr 11.md') and l[9].startswith('1&0  nr 2.md'),f'ten at most ({len(l)})')
+    press(a,'C'); ok(opened(a)==[],'Clear list'); away(a); a.close(); a=App(home=h); ok(a.ready<1.5 and len(set(names(a,14)))==14,f'14 files come back ({a.ready:.2f} s)'); ok(opened(a)==[],'  and the list stays empty'); away(a)
+    u.SendMessageW(a.w,0x11,0,0); a.cmd(NEW); u.SendMessageW(a.w,0x16,1,0); ok(len(json.loads(rd(h+'\\skrivMark\\settings.json'))['session'].split('|'))==14,'also remembered when Windows shuts down'); a.close()
 def about():
     a=App(wr('om.md',b'x\n')); a.cmd(122,False); time.sleep(.6); d=a.dialog(); ok(d is not None,'About opens')
     a.shot(os.path.join(S,'skrivmark-about.png'),d); a.answer(8); ok(a.dialog() is None and a.text()=='x\n','About closes, text untouched'); a.close()
@@ -161,7 +193,7 @@ def screenshots():
             for _ in m: u.PostMessageW(a.w,0x100,0x1B,1); time.sleep(.2)
         a.close()
 if __name__=='__main__':
-    parts=sys.argv[1:] or ['editor','files','tabs','about','cli','preview']
+    parts=sys.argv[1:] or ['editor','files','tabs','recent','about','cli','preview']
     if len(parts)>1:
         runs=[subprocess.Popen([sys.executable,__file__,p],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=dict(os.environ,PYTHONIOENCODING='utf-8')) for p in parts]
         for r in runs: print(r.communicate()[0].decode())

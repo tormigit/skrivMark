@@ -113,7 +113,7 @@ def settings():
         if not during: k.CloseHandle(x)
         a.cmd(108); end(a)
         if during: k.CloseHandle(x)
-        s=json.loads(rd(f)); ok(s['theme']=='dark' and s['zoom']==3 and s['width']==700,f'settings locked {name} are not replaced by defaults {({k:v for k,v in s.items() if good[k]!=v})}')
+        s=json.loads(rd(f)); ok(s['theme']=='dark' and s['zoom']==3 and s['width']==700,f'settings locked {name} are not replaced by defaults {({k:v for k,v in s.items() if k in good and good[k]!=v})}')
     for name,data in (('random bytes',os.urandom(200000)),('cut off',json.dumps(good).encode()[:60]),('nested','{"theme":'.encode()*50000),('zeros',bytes(300000)),
                       ('huge numbers',b'{"theme":"dark","zoom":99999999999999999999,"width":-2147483648,"height":1e999}'),('60 MB',b'{'+b','.join(b'"k%d":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"'%i for i in range(1100000))+b',"theme":"dark"}')):
         h,f=home(data); t=time.time(); a=start(home=h); t=time.time()-t-.4; ok(a.w is not None and alive(a) and t<1.5,f'damaged settings: {name} ({t:.1f} s)'); a.cmd(108); ok(end(a)==0,'  closes')

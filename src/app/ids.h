@@ -4,6 +4,7 @@ enum CommandId {
     kCmdThemeSystem, kCmdThemeLight, kCmdThemeDark, kCmdRegister, kCmdUnregister,
     kCmdMenu, kCmdFindPrevious, kCmdFindNext, kCmdFindClose, kCmdFindEdit,
     kCmdCloseTab, kCmdNextTab, kCmdPreviousTab, kCmdAbout, kCmdSupport,
+    kCmdRecent = 200, kCmdRecentClear = kCmdRecent + 10,  // one for each recent file
 };
 enum TimerId { kTimerEdit = 1, kTimerDisk, kTimerRegistration, kTimerPending };
 enum AppMessage { kMsgStarted = 0x8001, kMsgFileChanged };

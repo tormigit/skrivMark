@@ -108,10 +108,14 @@ private:
     void saveView();
     void restoreView();
     void warnIfDamaged();
-    bool load(const std::wstring& path);
+    bool load(const std::wstring& path, bool restoring = false);
     void setText(const Decoded& decoded);
     void adopt(const std::wstring& path);  // the current tab now holds this file
-    void openFile(const std::wstring& path);
+    void openFile(const std::wstring& path, bool restoring = false);
+    void openRecent(const std::wstring& path);
+    void rememberRecent(const std::wstring& path, bool remove = false);
+    void rememberSession();
+    void restoreSession();
     bool save();
     bool saveAs();
     bool writeTo(const std::wstring& path);
@@ -144,6 +148,7 @@ private:
     std::vector<std::unique_ptr<Document>> docs_;
     Document* doc_ = nullptr;  // the one shown
     uint64_t lastRevision_ = 1;
+    std::vector<std::wstring> recentShown_;  // as in the menu; the list can change while it is open
     std::vector<std::wstring> pending_;  // files to open when no dialog is in the way
     struct Tab { RECT box, close; };
     std::vector<Tab> tabs_;  // as last painted; empty boxes are out of view

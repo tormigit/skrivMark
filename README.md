@@ -28,6 +28,7 @@ Notepad opens fast but cannot tick a box. Larger editors can, but take their tim
 | 🧾 **Clean diffs** | A tick changes exactly one character. Encoding, line endings and trailing spaces stay as they were. |
 | ⚡ **Fast** | Opens a 100 KB file in about 0.1 seconds on a fast desktop PC. |
 | 🗂️ **Tabs** | Open several files at once. Files opened from Explorer land in the same window. |
+| 🕘 **Picks up where you left off** | The files that were open last time come back. **Open recent** in the menu lists the last ten. |
 | 🔒 **Safe preview** | Every file is treated as untrusted: no scripts, no remote content. |
 | 📦 **One small file** | A single `.exe`. No installer, no telemetry, no network requests of its own. |
 
@@ -113,7 +114,7 @@ The result is `build\Release\skrivmark.exe`. `tests/ui/ui_tests.py` drives the r
 
 ## Uninstall
 
-Choose **Unregister skrivMark** in the menu, then delete the `.exe`, `%APPDATA%\skrivMark` (settings) and `%LOCALAPPDATA%\skrivMark` (preview data).
+Choose **Unregister skrivMark** in the menu, then delete the `.exe`, `%APPDATA%\skrivMark` (settings and the list of recent files) and `%LOCALAPPDATA%\skrivMark` (preview data).
 
 ## About
 

@@ -9,6 +9,8 @@ inline constexpr const wchar_t* kAppDescription = L"A small, fast Markdown edito
 
 inline constexpr const wchar_t* kNew = L"&New\tCtrl+N";
 inline constexpr const wchar_t* kOpen = L"&Open\u2026\tCtrl+O";
+inline constexpr const wchar_t* kRecent = L"Open &recent";
+inline constexpr const wchar_t* kRecentClear = L"&Clear list";
 inline constexpr const wchar_t* kSave = L"&Save\tCtrl+S";
 inline constexpr const wchar_t* kSaveAs = L"Save &as\u2026\tCtrl+Shift+S";
 inline constexpr const wchar_t* kExport = L"&Export to HTML\u2026";
@@ -21,7 +23,7 @@ inline constexpr const wchar_t* kTheme = L"&Theme";
 inline constexpr const wchar_t* kThemeSystem = L"&System";
 inline constexpr const wchar_t* kThemeLight = L"&Light";
 inline constexpr const wchar_t* kThemeDark = L"&Dark";
-inline constexpr const wchar_t* kRegister = L"&Register " APP_NAME_W;
+inline constexpr const wchar_t* kRegister = L"Re&gister " APP_NAME_W;
 inline constexpr const wchar_t* kUnregister = L"&Unregister " APP_NAME_W;
 
 inline constexpr const wchar_t* kAbout = L"&About " APP_NAME_W;

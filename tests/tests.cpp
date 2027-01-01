@@ -251,17 +251,24 @@ static void settings() {
     s.lastFolder = "C:\\Mine \"dokumenter\"\\æøå 🎉";
     s.width = 1234;
     s.preview = true;
+    s.recent = joinPaths({"C:\\a & b.md", "D:\\æøå 🎉.md"});
+    s.session = "C:\\a.md";
+    s.active = "C:\\a.md";
     CHECK(parseSettings(writeSettings(s)) == s);
     const Settings d;
     for (const char* broken : {"", "{", "null", "[]", "{\"theme\"", "{\"wrap\": }", "\xFF\xFE\x01", "{\"theme\":\"dark\" \"x\"}", "{\"lastFolder\":\"\\u12"})
         CHECK(parseSettings(broken) == d);
     CHECK(parseSettings("{\"theme\":\"pink\",\"width\":-5,\"zoom\":\"x\",\"wrap\":1,\"future\":2}") == d);
     CHECK(parseSettings("{\"lastFolder\":\"\\u00e6\\ud83c\\udf89\"}").lastFolder == "æ🎉");
+    CHECK(splitPaths(s.recent) == std::vector<std::string>({"C:\\a & b.md", "D:\\æøå 🎉.md"}));
+    CHECK(splitPaths("").empty() && splitPaths("||").empty() && splitPaths("|a||b|") == std::vector<std::string>({"a", "b"}));
     Settings mine = d, disk = d;
     mine.zoom = 2;
+    mine.session = "a";
+    disk.recent = "b";
     disk.theme = "light";
     const Settings merged = mergeSettings(d, mine, disk);
-    CHECK(merged.zoom == 2 && merged.theme == "light");
+    CHECK(merged.zoom == 2 && merged.theme == "light" && merged.session == "a" && merged.recent == "b");
 }
 
 // Uses a private hive file, so the registry of this machine is not touched.

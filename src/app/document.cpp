@@ -197,10 +197,12 @@ void App::adopt(const std::wstring& path) {
     watch();
 }
 
-bool App::load(const std::wstring& path) {
+// A file from the last session that cannot be read any more is left out without a message.
+bool App::load(const std::wstring& path, bool restoring) {
     const FileStamp stamp = fileStamp(path);
     std::string bytes;
     if (const DWORD error = readFile(path, bytes)) {
+        if (restoring) return false;
         if (error != ERROR_FILE_NOT_FOUND) {
             platform::tell(window_, platform::format(str::kOpenFailed, fileNameOf(path)), platform::errorText(error));
             return false;
@@ -212,26 +214,61 @@ bool App::load(const std::wstring& path) {
     doc_->stamp = stamp;
     doc_->diskHash = hashBytes(bytes);
     adopt(path);
+    if (stamp.exists && !restoring) rememberRecent(path);
     updateTitle();
     afterEdit();
     warnIfDamaged();
     return true;
 }
 
-void App::openFile(const std::wstring& given) {
+void App::openFile(const std::wstring& given, bool restoring) {
     const std::wstring path = fullPath(given);
     if (Document* open = documentFor(path)) {
         activate(open);
+        if (open->stamp.exists && !restoring) rememberRecent(open->path);
     } else if (doc_->path.empty() && !doc_->modified && sci(SCI_GETLENGTH) == 0) {
-        load(path);
+        load(path, restoring);
     } else {
         Document* before = doc_;
         newTab();
-        if (load(path)) return;
+        if (load(path, restoring)) return;
         Document* failed = doc_;
         activate(before);
         removeDocument(failed);
     }
+}
+
+void App::openRecent(const std::wstring& path) {
+    std::string bytes;
+    const DWORD error = documentFor(path) ? 0 : readFile(path, bytes);
+    if (!error) return openFile(path);
+    // Only when the folder is there and the file is not: a drive may be back later.
+    if (error == ERROR_FILE_NOT_FOUND) rememberRecent(path, true);
+    platform::tell(window_, platform::format(str::kOpenFailed, fileNameOf(path)), platform::errorText(error));
+}
+
+// Moves the file to the top of the list, or takes it out.
+void App::rememberRecent(const std::wstring& path, bool remove) {
+    std::vector<std::string> list = splitPaths(settings_.recent);
+    std::erase_if(list, [&](const std::string& p) { return !_wcsicmp(toWide(p).c_str(), path.c_str()); });
+    if (!remove) list.insert(list.begin(), toUtf8(path));
+    if (list.size() > kCmdRecentClear - kCmdRecent) list.resize(kCmdRecentClear - kCmdRecent);
+    settings_.recent = joinPaths(list);
+}
+
+void App::rememberSession() {
+    std::vector<std::string> open;
+    for (const auto& d : docs_)
+        if (!d->path.empty()) open.push_back(toUtf8(d->path));
+    settings_.session = joinPaths(open);
+    settings_.active = toUtf8(doc_->path);
+}
+
+void App::restoreSession() {
+    const std::string folder = settings_.lastFolder;
+    for (const std::string& p : splitPaths(settings_.session)) openFile(toWide(p), true);
+    if (Document* shown = settings_.active.empty() ? nullptr : documentFor(toWide(settings_.active))) activate(shown);
+    settings_.lastFolder = folder;
 }
 
 bool App::writeTo(const std::wstring& path) {
@@ -254,6 +291,7 @@ bool App::writeTo(const std::wstring& path) {
     sci(SCI_SETREADONLY, 0);
     sci(SCI_SETSAVEPOINT);
     doc_->modified = false;
+    rememberRecent(path);
     updateTitle();
     return true;
 }

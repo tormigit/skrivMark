@@ -2,7 +2,7 @@
 
 This project uses [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.3.0
 
 - Double-click a box in the text to write in it. A single click still ticks it.
 - Click the empty bar next to the tabs to make a new file.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(skrivMark VERSION 0.2.0 LANGUAGES C CXX RC)
+project(skrivMark VERSION 0.3.0 LANGUAGES C CXX RC)
 
 # The app name is defined here and nowhere else.
 set(APP_NAME "skrivMark")

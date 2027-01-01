@@ -7,7 +7,7 @@
 **A tiny, fast Markdown editor for Windows.**<br>
 Tick off checklists with a click. Leave everything else in the file untouched.
 
-![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-55663f) ![Size 1.5 MB](https://img.shields.io/badge/size-1.5%20MB-55663f) ![Licence MIT](https://img.shields.io/badge/licence-MIT-55663f)
+![Windows 11](https://img.shields.io/badge/Windows-11-55663f) ![Size 1.5 MB](https://img.shields.io/badge/size-1.5%20MB-55663f) ![Licence MIT](https://img.shields.io/badge/licence-MIT-55663f)
 
 [Download](#download) · [Shortcuts](#shortcuts) · [Command line](#command-line) · [Build](#build)
 
@@ -49,7 +49,7 @@ Get `skrivmark.exe` from the Releases page and put it where you want it. There i
 > [!NOTE]
 > The file is not signed, so Windows may show a SmartScreen warning. You can compare the SHA-256 on the release page with `Get-FileHash skrivmark.exe`, then choose **More info** and **Run anyway**.
 
-The app needs 64-bit Windows 10 or 11. The preview uses the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and most Windows 10 machines. Editing works without it.
+The app is made for 64-bit Windows 11. The preview uses the Microsoft Edge WebView2 Runtime, which is part of Windows 11. Editing works without it.
 
 ## Make it the default for .md
 

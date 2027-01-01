@@ -249,9 +249,12 @@ void App::paint() {
         for (const auto& note : notes) total += width(note.second) + px(14);
         RECT area{px(8), 0, std::max(r.right - total, std::min<LONG>(r.right, px(160))), px(kHeader)};
         drawTabs(dc, area);
+        emptyBar_ = {tabs_[firstTab_].box.left, 0, area.right, px(kHeader)};
+        for (const Tab& tab : tabs_) emptyBar_.left = std::max(emptyBar_.left, tab.box.right);
         r.left = area.right + px(14);
     }
     for (const auto& note : notes) write(font_, note.first, note.second);
+    if (docs_.size() == 1) emptyBar_ = {r.left, 0, r.right, px(kHeader)};
 
     if (finding_) {
         const int fieldWidth = std::min(px(300), std::max(px(60), int(c.right) - px(150)));
@@ -744,8 +747,17 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSELEAVE: hoverTab(-1); return 0;
+    case WM_MOUSEACTIVATE: {  // also comes from the controls
+        POINT p;
+        GetCursorPos(&p);
+        activating_ = WindowFromPoint(p) == window_;
+        break;
+    }
     case WM_LBUTTONDOWN: {
         const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        // A click that only brings the window to the front makes no new file.
+        pressedBar_ = PtInRect(&emptyBar_, p) && !activating_;
+        activating_ = false;
         bool onClose = false;
         const int tab = tabAt(p, &onClose);
         pressedClose_ = onClose ? tab : -1;
@@ -779,8 +791,13 @@ LRESULT App::message(UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: {
         if (dragging_) ReleaseCapture();
         bool onClose = false;
-        const int tab = tabAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, &onClose), pressed = pressedClose_;
+        const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        const int tab = tabAt(p, &onClose), pressed = pressedClose_;
+        const bool bar = pressedBar_ && PtInRect(&emptyBar_, p);
         pressedClose_ = -1;
+        pressedBar_ = false;
+        // An empty new file that is already shown is enough, for example after a double-click.
+        if (bar && (!doc_->path.empty() || sci(SCI_GETLENGTH))) SendMessageW(window_, WM_COMMAND, kCmdNew, 0);
         if (onClose && tab == pressed) closeTab(docs_[size_t(tab)].get());
         return 0;
     }

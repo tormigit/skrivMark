@@ -2,6 +2,11 @@
 
 This project uses [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Double-click a box in the text to write in it. A single click still ticks it.
+- Click the empty bar next to the tabs to make a new file.
+
 ## 0.2.0
 
 - Open recent in the menu: the last ten files, and Clear list.

@@ -24,7 +24,7 @@ Notepad opens fast but cannot tick a box. Larger editors can, but take their tim
 
 | | |
 |---|---|
-| ✅ **Clickable checklists** | Click `[ ]` in the text or in the preview. It works in lists, quotes and tables, and shows progress such as "5 of 12". |
+| ✅ **Clickable checklists** | Click `[ ]` in the text or in the preview. It works in lists, quotes and tables, and shows progress such as "5 of 12". Double-click a box in the text to write in it. |
 | 🧾 **Clean diffs** | A tick changes exactly one character. Encoding, line endings and trailing spaces stay as they were. |
 | ⚡ **Fast** | Opens a 100 KB file in about 0.1 seconds on a fast desktop PC. |
 | 🗂️ **Tabs** | Open several files at once. Files opened from Explorer land in the same window. |
@@ -65,7 +65,7 @@ Windows does not let an app do the second step for you.
 | Ctrl+Enter | Tick or untick the current line, or all selected lines |
 | Enter | Continue a checklist; on an empty item, end it |
 | Tab / Shift+Tab | Indent / outdent the selection |
-| Ctrl+N, Ctrl+O | New tab, open one or more files |
+| Ctrl+N, Ctrl+O | New tab, open one or more files (or click the empty bar next to the tabs for a new one) |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+W | Close the tab (or click it with the middle button) |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
@@ -108,7 +108,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The result is `build\Release\skrivmark.exe`. `tests/ui/ui_tests.py` drives the real app and needs Python with `pillow` and `websockets`; set `APP_EXE` to the path of the `.exe`.
+The result is `build\Release\skrivmark.exe`. `tests/ui/ui_tests.py` drives the real app and needs Python with `pillow` and `websockets`; set `APP_EXE` to the path of the `.exe`. `python tests/ui/hidden.py ui_tests.py editor` runs a part of it on a hidden desktop, so that no windows are shown.
 
 `tests/ui/hostile.py` attacks the app with fake DLLs, forged messages, locked files, a full disk and hostile Markdown. For the DLL part, build the target `plant` and set `PLANT` to the path of `plant.dll`. The target `fuzz` feeds random text to the parser, with AddressSanitizer.
 

@@ -269,6 +269,27 @@ void App::toggle(const std::vector<size_t>& marks) {
     afterEdit();
 }
 
+void App::clickTask(size_t mark) {
+    const uint64_t before = doc_->revision;
+    toggle({mark});
+    clickedRevision_ = doc_->revision != before ? doc_->revision : 0;
+    clickedMark_ = mark;
+}
+
+// The first click of a double-click has changed the box. Takes that back and
+// selects the character in it, so that typing replaces it.
+void App::editTask(size_t mark) {
+    const sptr_t line = sci(SCI_GETFIRSTVISIBLELINE), x = sci(SCI_GETXOFFSET);
+    const bool undo = clickedRevision_ == doc_->revision && clickedMark_ == mark;  // nothing else has happened since
+    clickedRevision_ = 0;
+    if (undo) sci(SCI_UNDO);
+    sci(SCI_SETSELECTION, uptr_t(mark + 1), sptr_t(mark));
+    sci(SCI_SETFIRSTVISIBLELINE, uptr_t(line));
+    sci(SCI_SETXOFFSET, uptr_t(x));
+    sci(SCI_CHOOSECARETX);
+    if (undo) afterEdit();
+}
+
 void App::toggleSelection() {
     const sptr_t from = sci(SCI_GETSELECTIONSTART), to = sci(SCI_GETSELECTIONEND);
     const sptr_t firstLine = sci(SCI_LINEFROMPOSITION, uptr_t(from));
@@ -340,7 +361,8 @@ LRESULT CALLBACK App::editorProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, D
         if (overTask()) {
             const size_t mark = app.taskAt(GET_X_LPARAM(l), GET_Y_LPARAM(l))->mark;
             if (GetFocus() != h) SetFocus(h);
-            app.toggle({mark});
+            if (m == WM_LBUTTONDBLCLK) app.editTask(mark);
+            else app.clickTask(mark);
             return 0;
         }
         break;

@@ -53,6 +53,14 @@ class App:
     def click(s,pos,dx=4):
         x,y=s.point(pos); l=((y+6)<<16)|((x+dx)&0xffff)
         u.PostMessageW(s.e,0x201,1,l); u.PostMessageW(s.e,0x202,0,l); s.sync()
+    def bar(s,x,y=20,to=None):   # a click in the header, at 100% scaling; x<0 counts from the right
+        d=u.GetDpiForWindow(s.w)/96; r=W.RECT(); u.GetClientRect(s.w,C.byref(r)); u.UpdateWindow(s.w)
+        at=lambda q:(int(y*d)<<16)|int(q*d if q>=0 else r.right+q*d)
+        u.PostMessageW(s.w,0x201,1,at(x)); u.PostMessageW(s.w,0x202,0,at(x if to is None else to)); s.sync()
+    def double(s,pos,dx=4):
+        x,y=s.point(pos); l=((y+6)<<16)|((x+dx)&0xffff)
+        for m in (0x201,0x202,0x203,0x202): u.PostMessageW(s.e,m,m!=0x202,l)
+        s.sync()
     def cmd(s,i,sync=True):
         u.PostMessageW(s.w,0x111,i,0)
         if sync: s.sync()

@@ -23,6 +23,16 @@ def editor():
         if cnt: a.sci(2176); a.cmd(102); ok(rd(p)==src,'  one undo restores the file')
     ok('●' not in title(a.w),'title clean'); a.click(src.index('[ ] én'.encode())); ok('●' in title(a.w),'title shows unsaved'); a.sci(2176)
     ok('●' not in title(a.w),'undo to save point is clean')
+    # double-click
+    sel=lambda: (a.sci(2143),a.sci(2145))
+    for needle in ('[ ] én','[X] tre','[ ] |'):
+        m=src.index(needle.encode())+1; a.double(m-1); ok(sel()==(m,m+1) and '●' not in title(a.w),f'double-click {needle}: nothing changed, the character is selected {sel()}')
+    m=src.index('[ ] én'.encode())+1; a.double(m-1); a.type('-'); a.cmd(102); ok(rd(p)==src[:m]+b'-'+src[m+1:],'  typing replaces it')
+    a.sci(2176); a.double(m-1); a.type('uke 3'); a.cmd(102); ok(rd(p)==src[:m]+b'uke 3'+src[m+1:],'  also with several characters')
+    for _ in range(9):
+        if a.text().encode()==src: break
+        a.sci(2176)
+    a.cmd(102); ok(rd(p)==src,'  undo brings the box back'); a.click(m-1); time.sleep(.1); a.click(m-1); ok(a.text().encode()==src,'  two single clicks tick and untick'); a.sci(2176); a.sci(2176); a.cmd(102)
     # ctrl+enter
     a.sci(2160,src.index('[ ] én'.encode()),src.index(b'1. [X]')); a.key(0x0D,CT); a.cmd(102)
     ok(b'- [x] \xc3\xa9n' in rd(p) and b'- [x] to' in rd(p) and b'> - [x] sitat' in rd(p),'Ctrl+Enter mixed ticks all'); a.key(0x0D,CT); a.cmd(102)
@@ -135,6 +145,16 @@ def tabs():
     w=tops(alive[0].pid,'skrivMark.Window')[0]; seen=set()
     for _ in range(12): u.SendMessageW(w,0x111,NEXT,0); seen.add(title(w))
     ok(len(seen)==12,f'with 12 tabs ({len(seen)})'); u.PostMessageW(w,0x10,0,0); alive[0].wait(5)
+    q=App(f[0],f[1]); q.sync(.3); EMPTY=-170; new=lambda: title(q.w).startswith('Untitled')
+    def count():
+        first=q.sci(2357); n=0
+        while True:
+            q.cmd(NEXT); n+=1
+            if q.sci(2357)==first or n>20: return n
+    q.bar(40); ok(title(q.w).startswith('en.md') and count()==2,'a click on a tab shows it'); q.bar(EMPTY,to=40); ok(count()==2,'pressing on the bar and letting go on a tab does nothing')
+    q.bar(EMPTY,80); ok(count()==2,'a click below the bar does nothing'); q.bar(EMPTY); ok(new() and q.text()=='' and count()==3,'a click on the bar next to the tabs makes a new file')
+    q.bar(EMPTY); ok(count()==3,'  once more: the empty one is enough'); q.type('a'); q.bar(EMPTY); ok(q.text()=='' and count()==4,'  after typing in it: another one'); q.close(101)
+    q=App(f[1]); q.sync(.3); q.bar(30); ok(count()==1,'one file: a click on its name does nothing'); q.bar(EMPTY); ok(new() and count()==2,'  a click next to it makes a new file'); q.close()
     q=App(wr('q.md',b'x\n')); q.cmd(NEXT); ok(True,'next tab with one file does nothing'); q.close()
 def recent():
     MENU,CLOSE,NEXT,PREV,NEW=114,119,120,121,100

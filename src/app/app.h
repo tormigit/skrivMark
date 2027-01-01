@@ -90,6 +90,8 @@ private:
     void markTasks();
     const md::Task* taskAt(int x, int y);
     void toggle(const std::vector<size_t>& marks);
+    void clickTask(size_t mark);
+    void editTask(size_t mark);  // double-click: write in the box
     void toggleSelection();
     bool enterKey();
     bool tabKey(bool back);
@@ -152,9 +154,14 @@ private:
     std::vector<std::wstring> pending_;  // files to open when no dialog is in the way
     struct Tab { RECT box, close; };
     std::vector<Tab> tabs_;  // as last painted; empty boxes are out of view
+    RECT emptyBar_{};         // the header next to the tabs: a click there makes a new file
+    bool pressedBar_ = false, activating_ = false;
     size_t firstTab_ = 0;
     int hoveredTab_ = -1, pressedClose_ = -1;
     bool hoveredClose_ = false;
+
+    uint64_t clickedRevision_ = 0;  // the text right after a click ticked a box
+    size_t clickedMark_ = 0;
 
     bool busy_ = false, loading_ = false;
     HANDLE change_ = INVALID_HANDLE_VALUE, changeWait_ = nullptr;

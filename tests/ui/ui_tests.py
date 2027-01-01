@@ -59,7 +59,7 @@ def files():
     a.cmd(115); s.append(a.sci(2143)); ok(s==[0,9,22,0,22],f'find, next, wrap, previous {s}'); a.cmd(117); a.close()
 def cli():
     run=lambda *x: subprocess.run([EXE,*x],capture_output=True,timeout=10)
-    r=run('--version'); ok(r.returncode==0 and r.stdout==b'skrivMark 0.1.0\n','--version '+repr(r.stdout))
+    r=run('--version'); ok(r.returncode==0 and r.stdout==b'skrivMark 0.2.0\n','--version '+repr(r.stdout))
     ok(run('--nope').returncode==2 and run('--export-html','a').returncode==2 and run('--version','b').returncode==2,'usage = 2')
     ok(run('--export-html',D+'\\no.md',D+'\\o.html').returncode==3,'missing input = 3')
     p=wr('inn fil æ.md',rd(HERE+'\\Garden plan.md')+b'\n![x](pic.png) ![y](https://example.com/y.png)\n<script>alert(1)</script>\n'); wr('pic.png',b'x')

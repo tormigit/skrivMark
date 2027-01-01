@@ -2,7 +2,7 @@
 
 This project uses [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.2.0
 
 - Open recent in the menu: the last ten files, and Clear list.
 - The files that were open when the app was closed are opened again at the next start, also when it is started with a file.
